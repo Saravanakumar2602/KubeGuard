@@ -40,6 +40,7 @@ from feature_store import FeatureStore
 from model_store import ModelStore
 from incident_store import IncidentStore
 from incident_manager import IncidentManager
+from healing.engine import HealingEngine
 
 # Global config & logging setup
 config = KubeGuardConfig.from_env()
@@ -104,6 +105,7 @@ class PredictionOrchestrator:
             resolution_grace_seconds=self.config.incident_resolution_grace_seconds,
             retention_days=self.config.incident_retention_days,
         )
+        self.healing_engine = HealingEngine(self.config)
 
         # Training threshold & retraining configs
         self.min_training_samples = self.config.min_training_samples
@@ -428,6 +430,35 @@ def get_incident_detail(incident_id: str):
     if not inc:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
     return inc.to_dict()
+
+
+@app.get("/incidents/{incident_id:path}/healing", summary="Get healing history for a specific incident", dependencies=[Depends(verify_api_token)])
+def get_incident_healing_history(incident_id: str):
+    """Retrieve healing attempts recorded for a specific incident_id."""
+    return orchestrator.incident_store.get_healing_attempts(incident_id=incident_id, limit=100)
+
+
+@app.get("/healing/status", summary="Get auto-healing engine configuration and status", dependencies=[Depends(verify_api_token)])
+def get_healing_status():
+    """Retrieve auto-healing configuration, mode, cooldown settings, and allowed actions."""
+    cfg = orchestrator.config
+    return {
+        "enabled": cfg.healing_enabled,
+        "mode": "DRY-RUN" if cfg.healing_dry_run else "ACTIVE",
+        "require_high_risk": cfg.healing_require_high_risk,
+        "min_incident_age_seconds": cfg.healing_min_incident_age_seconds,
+        "cooldown_seconds": cfg.healing_cooldown_seconds,
+        "max_actions_per_hour": cfg.healing_max_actions_per_hour,
+        "allowed_actions": cfg.healing_allowed_actions,
+        "excluded_namespaces": cfg.healing_excluded_namespaces,
+        "excluded_workloads": cfg.healing_excluded_workloads,
+    }
+
+
+@app.get("/healing/history", summary="Query recent healing attempt history", dependencies=[Depends(verify_api_token)])
+def get_healing_history(incident_id: str | None = None, limit: int = 50):
+    """Retrieve recent healing attempt records, optionally filtered by incident_id."""
+    return orchestrator.incident_store.get_healing_attempts(incident_id=incident_id, limit=min(max(limit, 1), 200))
 
 
 

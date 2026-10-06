@@ -43,6 +43,17 @@ class KubeGuardConfig:
     incident_retention_days: int = 30
     api_auth_enabled: bool = False
     api_token: str = ""
+    healing_enabled: bool = False
+    healing_dry_run: bool = True
+    healing_require_high_risk: bool = True
+    healing_min_incident_age_seconds: float = 60.0
+    healing_cooldown_seconds: float = 300.0
+    healing_max_actions_per_hour: int = 3
+    healing_allowed_actions: List[str] = field(default_factory=lambda: ["restart"])
+    healing_excluded_namespaces: List[str] = field(
+        default_factory=lambda: ["kube-system", "monitoring", "kubeguard"]
+    )
+    healing_excluded_workloads: List[str] = field(default_factory=list)
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -143,6 +154,29 @@ class KubeGuardConfig:
         api_auth_enabled = raw_auth in {"true", "1", "yes"}
         api_token = os.environ.get("API_TOKEN", "").strip()
 
+        # 12. Healing config
+        raw_h_enabled = os.environ.get("HEALING_ENABLED", "false").strip().lower()
+        healing_enabled = raw_h_enabled in {"true", "1", "yes"}
+
+        raw_h_dry_run = os.environ.get("HEALING_DRY_RUN", "true").strip().lower()
+        healing_dry_run = raw_h_dry_run not in {"false", "0", "no"}
+
+        raw_h_req_high = os.environ.get("HEALING_REQUIRE_HIGH_RISK", "true").strip().lower()
+        healing_require_high_risk = raw_h_req_high not in {"false", "0", "no"}
+
+        healing_min_age = float(os.environ.get("HEALING_MIN_INCIDENT_AGE_SECONDS", "60"))
+        healing_cooldown = float(os.environ.get("HEALING_COOLDOWN_SECONDS", "300"))
+        healing_max_hourly = int(os.environ.get("HEALING_MAX_ACTIONS_PER_HOUR", "3"))
+
+        raw_h_actions = os.environ.get("HEALING_ALLOWED_ACTIONS", "restart")
+        healing_allowed_actions = [a.strip().lower() for a in raw_h_actions.split(",") if a.strip()]
+
+        raw_h_exc_ns = os.environ.get("HEALING_EXCLUDED_NAMESPACES", "kube-system,monitoring,kubeguard")
+        healing_excluded_namespaces = [ns.strip() for ns in raw_h_exc_ns.split(",") if ns.strip()]
+
+        raw_h_exc_wl = os.environ.get("HEALING_EXCLUDED_WORKLOADS", "")
+        healing_excluded_workloads = [wl.strip() for wl in raw_h_exc_wl.split(",") if wl.strip()]
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -162,6 +196,15 @@ class KubeGuardConfig:
             incident_retention_days=inc_retention,
             api_auth_enabled=api_auth_enabled,
             api_token=api_token,
+            healing_enabled=healing_enabled,
+            healing_dry_run=healing_dry_run,
+            healing_require_high_risk=healing_require_high_risk,
+            healing_min_incident_age_seconds=healing_min_age,
+            healing_cooldown_seconds=healing_cooldown,
+            healing_max_actions_per_hour=healing_max_hourly,
+            healing_allowed_actions=healing_allowed_actions,
+            healing_excluded_namespaces=healing_excluded_namespaces,
+            healing_excluded_workloads=healing_excluded_workloads,
         )
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:
@@ -181,4 +224,6 @@ class KubeGuardConfig:
         target_logger.info(f"  Log Level / Format       : {self.log_level} / {self.log_format}")
         target_logger.info(f"  Worker Health Timeout    : {self.worker_health_timeout_seconds}s")
         target_logger.info(f"  API Auth Enabled         : {self.api_auth_enabled}")
+        target_logger.info(f"  Healing Enabled          : {self.healing_enabled} (Dry-Run: {self.healing_dry_run})")
+        target_logger.info(f"  Healing Cooldown / MaxHr : {self.healing_cooldown_seconds}s / {self.healing_max_actions_per_hour}")
 

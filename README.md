@@ -234,7 +234,49 @@ helm template kubeguard helm/kubeguard --namespace kubeguard
 
 ---
 
-## 5. Release Automation Process
+## Auto-Healing Engine (Phase 20)
+
+KubeGuard AI extends Kubernetes observability from `Predict -> Detect -> Alert` into closed-loop auto-remediation: `Predict -> Decide -> Heal -> Verify -> Record`.
+
+### Principles & Safety Controls
+- **Disabled by Default**: `healing.enabled = false` (Must be explicitly enabled by cluster operators).
+- **Dry-Run Mode First**: `healing.dryRun = true` logs remediation recommendations without modifying cluster resources.
+- **Controlled Action Scope**: Phase 20 supports safe `RESTART_POD` (recreation via Kubernetes API). No arbitrary kubectl, scaling, or node operations.
+- **HIGH Risk Requirement**: Remediations are strictly restricted to `HIGH` risk incidents (`score >= 60`).
+- **Cooldown & Action Limits**: Enforces configurable cooldown (default: `300s`) and hourly action limits (default: `3/hour`).
+- **Namespace Exclusion**: Default excluded namespaces include `kube-system`, `monitoring`, and `kubeguard`.
+- **Narrow RBAC**: Requires minimal Pod read/delete permissions (`get`, `list`, `watch`, `delete`). Never uses `cluster-admin`.
+
+### CLI Commands for Auto-Healing
+Inspect auto-healing status and history using the KubeGuard CLI:
+
+```bash
+# View healing status and safety configurations
+kubeguard healing status
+
+# View recent healing attempt history and verification outcomes
+kubeguard healing history
+```
+
+### Enabling Auto-Healing via Helm
+To enable Dry-Run mode:
+```yaml
+healing:
+  enabled: true
+  dryRun: true
+```
+
+To activate live Auto-Healing:
+```yaml
+healing:
+  enabled: true
+  dryRun: false
+  cooldownSeconds: 300
+  maxActionsPerHour: 3
+  allowedActions: "restart"
+  excludedNamespaces: "kube-system,monitoring,kubeguard"
+```
+
 
 KubeGuard uses GitHub Actions for continuous integration and automated releases.
 

@@ -140,6 +140,34 @@ class MonitoringWorker:
                     except Exception as alert_err:
                         logger.error(f"Error executing Alertmanager alert correlation: {alert_err}")
 
+                    # 4b. Evaluate auto-healing for active incidents
+                    try:
+                        if hasattr(self.orchestrator, "healing_engine") and self.orchestrator.healing_engine:
+                            active_incidents = self.orchestrator.incident_store.get_incidents(status="active")
+                            for inc in active_incidents:
+                                c_at = time.time()
+                                if isinstance(inc.created_at, str):
+                                    try:
+                                        c_at = time.mktime(time.strptime(inc.created_at, "%Y-%m-%dT%H:%M:%SZ"))
+                                    except Exception:
+                                        c_at = time.time()
+                                elif isinstance(inc.created_at, (int, float)):
+                                    c_at = float(inc.created_at)
+
+                                attempt = self.orchestrator.healing_engine.process_incident(
+                                    incident_id=inc.incident_id,
+                                    namespace=inc.namespace,
+                                    pod=inc.pod,
+                                    risk_level=inc.risk_level,
+                                    risk_score=inc.risk_score,
+                                    incident_created_at=c_at,
+                                    incident_store=self.orchestrator.incident_store,
+                                )
+                                if attempt and attempt.get("status") in ("DRY_RUN", "SUCCEEDED", "FAILED"):
+                                    self.orchestrator.incident_store.record_healing_attempt(attempt)
+                    except Exception as heal_err:
+                        logger.error(f"Error executing auto-healing scan: {heal_err}")
+
                     # Mark successful cycle timestamp
                     self.last_success_timestamp = time.time()
                     kubeguard_worker_last_success_timestamp.set(self.last_success_timestamp)

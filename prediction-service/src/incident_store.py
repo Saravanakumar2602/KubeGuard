@@ -123,11 +123,33 @@ class IncidentStore:
                     )
                     """
                 )
+                # 5. Healing Attempts table
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS healing_attempts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        attempt_id TEXT UNIQUE NOT NULL,
+                        incident_id TEXT NOT NULL,
+                        namespace TEXT NOT NULL,
+                        pod TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        requested_at REAL NOT NULL,
+                        completed_at REAL,
+                        status TEXT NOT NULL,
+                        dry_run INTEGER NOT NULL,
+                        verification_result TEXT,
+                        error_message TEXT,
+                        FOREIGN KEY(incident_id) REFERENCES incidents(incident_id) ON DELETE CASCADE
+                    )
+                    """
+                )
                 # Indexes
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_inc_id ON incidents (incident_id)")
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_inc_ns_pod_status ON incidents (namespace, pod, status)")
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_inc_status ON incidents (status)")
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_events_inc ON incident_events (incident_id)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_healing_inc ON healing_attempts (incident_id)")
                 conn.commit()
         logger.info(f"IncidentStore initialized at: {self.db_path}")
 
@@ -376,3 +398,88 @@ class IncidentStore:
         if deleted > 0:
             logger.info(f"Purged {deleted} resolved incidents older than {retention_days} days.")
         return deleted
+
+    def record_healing_attempt(self, attempt: dict) -> None:
+        """Persist a healing attempt record into SQLite."""
+        with self._lock:
+            with self._connect() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    INSERT INTO healing_attempts (
+                        attempt_id, incident_id, namespace, pod, action, reason,
+                        requested_at, completed_at, status, dry_run, verification_result, error_message
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        attempt["attempt_id"],
+                        attempt["incident_id"],
+                        attempt["namespace"],
+                        attempt["pod"],
+                        attempt["action"],
+                        attempt["reason"],
+                        attempt["requested_at"],
+                        attempt.get("completed_at"),
+                        attempt["status"],
+                        1 if attempt.get("dry_run") else 0,
+                        attempt.get("verification_result", ""),
+                        attempt.get("error_message", ""),
+                    ),
+                )
+                conn.commit()
+
+    def get_healing_attempts(self, incident_id: Optional[str] = None, limit: int = 50) -> List[dict]:
+        """Fetch recent healing attempt records, optionally filtered by incident_id."""
+        with self._lock:
+            with self._connect() as conn:
+                cursor = conn.cursor()
+                if incident_id:
+                    cursor.execute(
+                        "SELECT * FROM healing_attempts WHERE incident_id = ? ORDER BY requested_at DESC LIMIT ?",
+                        (incident_id, limit),
+                    )
+                else:
+                    cursor.execute(
+                        "SELECT * FROM healing_attempts ORDER BY requested_at DESC LIMIT ?",
+                        (limit,),
+                    )
+                rows = cursor.fetchall()
+
+        results = []
+        for r in rows:
+            results.append(
+                {
+                    "attempt_id": r["attempt_id"],
+                    "incident_id": r["incident_id"],
+                    "namespace": r["namespace"],
+                    "pod": r["pod"],
+                    "action": r["action"],
+                    "reason": r["reason"],
+                    "requested_at": r["requested_at"],
+                    "completed_at": r["completed_at"],
+                    "status": r["status"],
+                    "dry_run": bool(r["dry_run"]),
+                    "verification_result": r["verification_result"],
+                    "error_message": r["error_message"],
+                }
+            )
+        return results
+
+    def add_timeline_event(self, incident_id: str, event_type: str, description: str, severity: str = "INFO") -> None:
+        """Add a timeline event to an active or resolved incident."""
+        now_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with self._lock:
+            with self._connect() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    INSERT INTO incident_events (incident_id, timestamp, event_type, description, severity)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (incident_id, now_str, event_type, description, severity),
+                )
+                cursor.execute(
+                    "UPDATE incidents SET updated_at = ? WHERE incident_id = ?",
+                    (time.time(), incident_id),
+                )
+                conn.commit()

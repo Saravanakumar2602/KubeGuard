@@ -88,4 +88,15 @@ prometheusRule:
 grafanaDashboard:
   enabled: true
 
-
+healing:
+  enabled: false
+  dryRun: true
+  requireHighRisk: true
+  minIncidentAgeSeconds: 60
+  cooldownSeconds: 300
+  maxActionsPerHour: 3
+  allowedActions: "restart"
+  excludedNamespaces: "kube-system,monitoring,kubeguard"
+  excludedWorkloads: ""
+  rbac:
+    create: true

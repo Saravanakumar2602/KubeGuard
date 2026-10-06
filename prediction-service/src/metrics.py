@@ -158,6 +158,31 @@ kubeguard_incident_duration_seconds = Histogram(
     "Duration of resolved incidents in seconds"
 )
 
+# Auto-Healing Observability Metrics (Phase 20)
+kubeguard_healing_attempts_total = Counter(
+    "kubeguard_healing_attempts_total",
+    "Total auto-healing attempts executed",
+    ["action", "status", "namespace"]
+)
+kubeguard_healing_failures_total = Counter(
+    "kubeguard_healing_failures_total",
+    "Total auto-healing failures encountered",
+    ["action", "namespace"]
+)
+kubeguard_healing_duration_seconds = Histogram(
+    "kubeguard_healing_duration_seconds",
+    "Auto-healing execution duration in seconds",
+    ["action"]
+)
+kubeguard_healing_enabled = Gauge(
+    "kubeguard_healing_enabled",
+    "Auto-healing globally enabled flag (1 = enabled, 0 = disabled)"
+)
+kubeguard_healing_dry_run = Gauge(
+    "kubeguard_healing_dry_run",
+    "Auto-healing dry-run mode flag (1 = dry-run, 0 = active execution)"
+)
+
 
 
 def set_model_info_metric(source: str, version: int) -> None:

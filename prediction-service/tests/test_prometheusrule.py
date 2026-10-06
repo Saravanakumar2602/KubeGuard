@@ -39,7 +39,7 @@ class TestPrometheusRuleYAML(unittest.TestCase):
         self.assertEqual(group.get("name"), "kubeguard.rules")
         
         rules = group.get("rules", [])
-        self.assertEqual(len(rules), 8)
+        self.assertEqual(len(rules), 9)
 
         # 3. Verify each rule properties
         alert_names = [rule.get("alert") for rule in rules]
@@ -52,6 +52,7 @@ class TestPrometheusRuleYAML(unittest.TestCase):
             "KubeGuardWorkerDown",
             "KubeGuardMonitoringFailures",
             "KubeGuardPredictionFailures",
+            "KubeGuardHealingFailure",
         ]
         self.assertCountEqual(alert_names, expected_alerts)
 

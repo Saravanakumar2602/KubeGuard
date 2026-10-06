@@ -20,6 +20,15 @@ data:
   ALERTMANAGER_URL: {{ .Values.alertmanager.url | quote }}
   INCIDENT_RESOLUTION_GRACE_SECONDS: {{ .Values.incident.resolutionGraceSeconds | quote }}
   INCIDENT_RETENTION_DAYS: {{ .Values.incident.retentionDays | quote }}
+  HEALING_ENABLED: {{ .Values.healing.enabled | quote }}
+  HEALING_DRY_RUN: {{ .Values.healing.dryRun | quote }}
+  HEALING_REQUIRE_HIGH_RISK: {{ .Values.healing.requireHighRisk | quote }}
+  HEALING_MIN_INCIDENT_AGE_SECONDS: {{ .Values.healing.minIncidentAgeSeconds | quote }}
+  HEALING_COOLDOWN_SECONDS: {{ .Values.healing.cooldownSeconds | quote }}
+  HEALING_MAX_ACTIONS_PER_HOUR: {{ .Values.healing.maxActionsPerHour | quote }}
+  HEALING_ALLOWED_ACTIONS: {{ .Values.healing.allowedActions | quote }}
+  HEALING_EXCLUDED_NAMESPACES: {{ .Values.healing.excludedNamespaces | quote }}
+  HEALING_EXCLUDED_WORKLOADS: {{ .Values.healing.excludedWorkloads | quote }}
 
 
 

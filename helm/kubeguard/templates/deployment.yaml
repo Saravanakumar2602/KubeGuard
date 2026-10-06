@@ -15,6 +15,7 @@ spec:
       labels:
         {{- include "kubeguard.selectorLabels" . | nindent 8 }}
     spec:
+      serviceAccountName: {{ include "kubeguard.fullname" . }}-sa
       {{- if and .Values.podSecurityContext .Values.podSecurityContext.enabled }}
       securityContext:
         runAsNonRoot: {{ .Values.podSecurityContext.runAsNonRoot }}
@@ -107,6 +108,51 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: INCIDENT_RETENTION_DAYS
+        - name: HEALING_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_ENABLED
+        - name: HEALING_DRY_RUN
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_DRY_RUN
+        - name: HEALING_REQUIRE_HIGH_RISK
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_REQUIRE_HIGH_RISK
+        - name: HEALING_MIN_INCIDENT_AGE_SECONDS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_MIN_INCIDENT_AGE_SECONDS
+        - name: HEALING_COOLDOWN_SECONDS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_COOLDOWN_SECONDS
+        - name: HEALING_MAX_ACTIONS_PER_HOUR
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_MAX_ACTIONS_PER_HOUR
+        - name: HEALING_ALLOWED_ACTIONS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_ALLOWED_ACTIONS
+        - name: HEALING_EXCLUDED_NAMESPACES
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_EXCLUDED_NAMESPACES
+        - name: HEALING_EXCLUDED_WORKLOADS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: HEALING_EXCLUDED_WORKLOADS
         - name: API_AUTH_ENABLED
           value: {{ if and .Values.auth .Values.auth.enabled }}"true"{{ else }}"false"{{ end }}
         {{- if and .Values.auth .Values.auth.enabled }}
