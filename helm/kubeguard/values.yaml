@@ -8,9 +8,15 @@ createNamespace: false
 replicaCount: 1
 
 image:
-  repository: kubeguard-prediction-service
+  repository: ghcr.io/saravanakumar2602/kubeguard-prediction-service
   tag: "0.1.6"
   pullPolicy: IfNotPresent
+
+auth:
+  enabled: false
+  token: ""
+  existingSecret: ""
+  secretKey: "api-token"
 
 podSecurityContext:
   enabled: true

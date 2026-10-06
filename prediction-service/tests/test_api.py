@@ -72,7 +72,73 @@ class TestKubeGuardAPI(unittest.TestCase):
         self.assertIn("kubeguard_monitoring_cycles_total", response.text)
         self.assertIn("kubeguard_worker_healthy", response.text)
 
+    def test_auth_disabled_allows_access(self):
+        """Verify endpoints accessible when auth is disabled."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        config.api_auth_enabled = False
+        try:
+            resp = self.client.get("/model")
+            self.assertEqual(resp.status_code, 200)
+        finally:
+            config.api_auth_enabled = original_auth
 
+    def test_auth_enabled_missing_token_returns_401(self):
+        """Verify protected endpoint returns 401 when token is missing and auth is enabled."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        original_token = config.api_token
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
+        try:
+            resp = self.client.get("/model")
+            self.assertEqual(resp.status_code, 401)
+            self.assertIn("invalid or missing", resp.json()["detail"].lower())
+        finally:
+            config.api_auth_enabled = original_auth
+            config.api_token = original_token
+
+    def test_auth_enabled_invalid_token_returns_401(self):
+        """Verify protected endpoint returns 401 when invalid token is passed."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        original_token = config.api_token
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
+        try:
+            resp = self.client.get("/model", headers={"Authorization": "Bearer wrong-token"})
+            self.assertEqual(resp.status_code, 401)
+        finally:
+            config.api_auth_enabled = original_auth
+            config.api_token = original_token
+
+    def test_auth_enabled_valid_token_allows_access(self):
+        """Verify protected endpoint returns 200 when valid Bearer token is provided."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        original_token = config.api_token
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
+        try:
+            resp = self.client.get("/model", headers={"Authorization": "Bearer secret-token-123"})
+            self.assertEqual(resp.status_code, 200)
+        finally:
+            config.api_auth_enabled = original_auth
+            config.api_token = original_token
+
+    def test_public_health_and_metrics_bypass_auth(self):
+        """Verify /health and /metrics remain accessible even when auth is enabled."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
+        try:
+            h_resp = self.client.get("/health")
+            self.assertEqual(h_resp.status_code, 200)
+            m_resp = self.client.get("/metrics")
+            self.assertEqual(m_resp.status_code, 200)
+        finally:
+            config.api_auth_enabled = original_auth
 
 
 if __name__ == "__main__":

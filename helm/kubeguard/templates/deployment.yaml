@@ -107,6 +107,15 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: INCIDENT_RETENTION_DAYS
+        - name: API_AUTH_ENABLED
+          value: {{ if and .Values.auth .Values.auth.enabled }}"true"{{ else }}"false"{{ end }}
+        {{- if and .Values.auth .Values.auth.enabled }}
+        - name: API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ if .Values.auth.existingSecret }}{{ .Values.auth.existingSecret }}{{ else }}{{ include "kubeguard.fullname" . }}-auth{{ end }}
+              key: {{ .Values.auth.secretKey | default "api-token" }}
+        {{- end }}
 
         {{- if .Values.persistence.enabled }}
         volumeMounts:
