@@ -41,6 +41,8 @@ class KubeGuardConfig:
     )
     incident_resolution_grace_seconds: float = 120.0
     incident_retention_days: int = 30
+    api_auth_enabled: bool = False
+    api_token: str = ""
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -136,6 +138,11 @@ class KubeGuardConfig:
                 f"Invalid INCIDENT_RETENTION_DAYS value '{raw_inc_retention}'. Must be an integer >= 1."
             )
 
+        # 11. API Auth
+        raw_auth = os.environ.get("API_AUTH_ENABLED", "false").strip().lower()
+        api_auth_enabled = raw_auth in {"true", "1", "yes"}
+        api_token = os.environ.get("API_TOKEN", "").strip()
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -153,6 +160,8 @@ class KubeGuardConfig:
             ),
             incident_resolution_grace_seconds=grace_seconds,
             incident_retention_days=inc_retention,
+            api_auth_enabled=api_auth_enabled,
+            api_token=api_token,
         )
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:
@@ -171,4 +180,5 @@ class KubeGuardConfig:
         target_logger.info(f"  Incident Retention       : {self.incident_retention_days} days")
         target_logger.info(f"  Log Level / Format       : {self.log_level} / {self.log_format}")
         target_logger.info(f"  Worker Health Timeout    : {self.worker_health_timeout_seconds}s")
+        target_logger.info(f"  API Auth Enabled         : {self.api_auth_enabled}")
 

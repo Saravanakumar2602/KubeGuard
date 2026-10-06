@@ -24,6 +24,7 @@ class _State:
     context: Optional[str] = None
     namespace: str = DEFAULT_NAMESPACE
     release: str = DEFAULT_RELEASE
+    token: Optional[str] = None
 
 
 state = _State()
@@ -63,11 +64,18 @@ def global_options(
         help="Helm release name for KubeGuard.",
         hidden=True,
     ),
+    token: Optional[str] = typer.Option(
+        None,
+        "--token",
+        help="API authentication token for protected endpoints.",
+        envvar="KUBEGUARD_API_TOKEN",
+    ),
 ) -> None:
     """Global flags that apply to every command."""
     state.context = context
     state.namespace = namespace
     state.release = release
+    state.token = token
 
 
 # ---------------------------------------------------------------------------

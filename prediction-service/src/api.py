@@ -354,6 +354,28 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# -------------------------------------------------------------
+# Authentication Dependency
+# -------------------------------------------------------------
+from fastapi import Security, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def verify_api_token(
+    credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+) -> None:
+    """Verify Bearer or X-API-Token against config if authentication is enabled."""
+    if not config.api_auth_enabled:
+        return
+    token = credentials.credentials if credentials else None
+    if not token or token != config.api_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing API authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 # -------------------------------------------------------------
@@ -384,7 +406,7 @@ def ready(response: Response):
     return {"status": "not ready"}
 
 
-@app.get("/incidents", summary="Query active and resolved incidents")
+@app.get("/incidents", summary="Query active and resolved incidents", dependencies=[Depends(verify_api_token)])
 def get_incidents(
     namespace: str | None = None,
     status: str | None = None,
@@ -399,7 +421,7 @@ def get_incidents(
     return [inc.to_dict() for inc in incidents]
 
 
-@app.get("/incidents/{incident_id:path}", summary="Get detailed incident context")
+@app.get("/incidents/{incident_id:path}", summary="Get detailed incident context", dependencies=[Depends(verify_api_token)])
 def get_incident_detail(incident_id: str):
     """Retrieve detailed incident context by incident_id including signals, timeline events, and alerts."""
     inc = orchestrator.incident_store.get_incident(incident_id)
@@ -413,7 +435,8 @@ def get_incident_detail(incident_id: str):
 @app.get(
     "/model",
     response_model=ModelInfoResponse,
-    summary="Get active Isolation Forest model metadata."
+    summary="Get active Isolation Forest model metadata.",
+    dependencies=[Depends(verify_api_token)],
 )
 def model_info():
     """Retrieve metadata about the currently active Isolation Forest model."""
@@ -439,7 +462,8 @@ def model_info():
 @app.get(
     "/predict/{namespace}/{pod}",
     response_model=RiskPredictionResponse,
-    summary="Get risk assessment for a specific pod."
+    summary="Get risk assessment for a specific pod.",
+    dependencies=[Depends(verify_api_token)],
 )
 def predict(
     namespace: str = Path(..., min_length=1, description="Kubernetes namespace"),

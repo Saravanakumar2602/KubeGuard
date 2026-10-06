@@ -50,6 +50,11 @@ def incidents(
         )
         sys.exit(1)
 
+    # Prepare headers if token is present
+    headers = {}
+    if state.token:
+        headers["Authorization"] = f"Bearer {state.token}"
+
     # Fetch from API via port-forward
     try:
         with PortForwardContext(
@@ -62,7 +67,7 @@ def incidents(
             if incident_id:
                 # Detail view endpoint
                 url = f"{base_url}/incidents/{incident_id}"
-                resp = requests.get(url, timeout=10)
+                resp = requests.get(url, headers=headers, timeout=10)
                 if resp.status_code == 404:
                     if as_json:
                         print_json({"error": "not_found", "incident_id": incident_id})
@@ -83,7 +88,7 @@ def incidents(
                     params["status"] = status.lower()
                 params["limit"] = limit
 
-                resp = requests.get(f"{base_url}/incidents", params=params, timeout=10)
+                resp = requests.get(f"{base_url}/incidents", params=params, headers=headers, timeout=10)
                 resp.raise_for_status()
                 records = resp.json()
                 _render_incidents_list(records, namespace=namespace, status=status, as_json=as_json)
