@@ -6,3 +6,4 @@ httpx
 requests
 prometheus-client
 joblib
+PyYAML
