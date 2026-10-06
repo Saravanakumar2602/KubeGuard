@@ -112,6 +112,7 @@ kubeguard incidents
 
 ## 5. Verify & Operating KubeGuard
 
+### Using the CLI
 Check status:
 ```bash
 kubeguard status
@@ -131,6 +132,28 @@ View firing Prometheus alerts:
 ```bash
 kubeguard alerts
 ```
+
+### Viewing Metrics in Prometheus
+Port-forward Prometheus to your local machine:
+```bash
+kubectl port-forward svc/kube-prometheus-stack-prometheus 9090:9090 -n monitoring
+```
+
+Useful PromQL queries in Prometheus UI (`http://localhost:9090`):
+- **Pod Risk Scores (0–100)**: `kubeguard_pod_risk_score`
+- **High-Risk Pods Only**: `kubeguard_pod_risk_score >= 80`
+- **Worker Health**: `kubeguard_worker_healthy`
+- **Active Incidents**: `kubeguard_active_incidents`
+
+### Viewing Grafana Dashboards
+Port-forward Grafana to your local machine:
+```bash
+kubectl port-forward svc/kube-prometheus-stack-grafana 3000:80 -n monitoring
+```
+
+1. Open `http://localhost:3000` in your browser.
+2. Go to **Dashboards** and select **`KubeGuard AI — Cluster Health & Risk Observatory`**.
+3. View live visual panels for pod risk scores, memory leak trend slopes, and CPU anomaly scores.
 
 ---
 
