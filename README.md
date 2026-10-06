@@ -1,9 +1,10 @@
 # KubeGuard AI — Kubernetes Workload Health & Risk Observatory
 
-[![Application Version](https://img.shields.io/badge/KubeGuard%20App-v0.1.6-blue.svg)](file:///c:/Saravanakumar%20G/Projects/Kubernets-cloud%20kyro/KubeGuard/helm/kubeguard/Chart.yaml)
-[![Helm Chart](https://img.shields.io/badge/Helm%20Chart-v0.1.6-green.svg)](file:///c:/Saravanakumar%20G/Projects/Kubernets-cloud%20kyro/KubeGuard/helm/kubeguard/Chart.yaml)
-[![CLI Version](https://img.shields.io/badge/CLI-v0.1.6-orange.svg)](file:///c:/Saravanakumar%20G/Projects/Kubernets-cloud%20kyro/KubeGuard/cli/pyproject.toml)
-[![License](https://img.shields.io/badge/License-MIT-lightgrey.svg)](file:///c:/Saravanakumar%20G/Projects/Kubernets-cloud%20kyro/KubeGuard/LICENSE)
+[![PyPI Package](https://img.shields.io/pypi/v/kubeguard-cli.svg)](https://pypi.org/project/kubeguard-cli/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/kubeguard-cli.svg)](https://pypistats.org/packages/kubeguard-cli)
+[![Application Version](https://img.shields.io/badge/KubeGuard%20App-v0.1.6-blue.svg)](helm/kubeguard/Chart.yaml)
+[![Helm Chart](https://img.shields.io/badge/Helm%20Chart-v0.1.6-green.svg)](helm/kubeguard/Chart.yaml)
+[![License](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE)
 
 ---
 
