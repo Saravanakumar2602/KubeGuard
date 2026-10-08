@@ -288,8 +288,91 @@ class MigrationManager:
             "CREATE INDEX IF NOT EXISTS idx_mga_action ON model_governance_audit (action);"
         ]
 
+        v4_statements = [
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_clusters (
+                cluster_id VARCHAR(255) PRIMARY KEY,
+                cluster_name VARCHAR(255) NOT NULL,
+                region VARCHAR(100) NOT NULL,
+                environment VARCHAR(100) NOT NULL,
+                kubernetes_version VARCHAR(100),
+                kubeguard_version VARCHAR(100),
+                status VARCHAR(50) NOT NULL,
+                last_seen {real_type} NOT NULL,
+                registered_at {real_type} NOT NULL,
+                agent_version VARCHAR(100),
+                capabilities_json TEXT,
+                auth_token_hash VARCHAR(255)
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fc_status ON fleet_clusters (status);",
+            "CREATE INDEX IF NOT EXISTS idx_fc_region ON fleet_clusters (region);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_heartbeats (
+                id {pk_auto},
+                cluster_id VARCHAR(255) NOT NULL,
+                timestamp {real_type} NOT NULL,
+                agent_version VARCHAR(100),
+                kubernetes_version VARCHAR(100),
+                health_status VARCHAR(50) NOT NULL,
+                sync_sequence INTEGER,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fh_cid ON fleet_heartbeats (cluster_id);",
+            "CREATE INDEX IF NOT EXISTS idx_fh_ts ON fleet_heartbeats (timestamp);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_sync_state (
+                cluster_id VARCHAR(255) PRIMARY KEY,
+                last_received_sequence INTEGER NOT NULL DEFAULT 0,
+                last_acknowledged_sequence INTEGER NOT NULL DEFAULT 0,
+                updated_at {real_type} NOT NULL
+            );
+            """,
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_incidents (
+                id {pk_auto},
+                cluster_id VARCHAR(255) NOT NULL,
+                local_incident_id VARCHAR(255) NOT NULL,
+                namespace VARCHAR(255) NOT NULL,
+                workload VARCHAR(255) NOT NULL,
+                risk_level VARCHAR(50) NOT NULL,
+                risk_score INTEGER NOT NULL,
+                first_seen {real_type} NOT NULL,
+                last_seen {real_type} NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                details_json TEXT,
+                UNIQUE(cluster_id, local_incident_id)
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fi_cid ON fleet_incidents (cluster_id);",
+            "CREATE INDEX IF NOT EXISTS idx_fi_status ON fleet_incidents (status);",
+            "CREATE INDEX IF NOT EXISTS idx_fi_risk ON fleet_incidents (risk_level);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_telemetry (
+                id {pk_auto},
+                cluster_id VARCHAR(255) NOT NULL,
+                timestamp {real_type} NOT NULL,
+                cpu_health {real_type},
+                memory_health {real_type},
+                restart_count INTEGER,
+                anomaly_count INTEGER,
+                incident_count INTEGER,
+                risk_distribution_json TEXT,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_ft_cid ON fleet_telemetry (cluster_id);",
+            "CREATE INDEX IF NOT EXISTS idx_ft_ts ON fleet_telemetry (timestamp);"
+        ]
+
         return [
             (1, "Initial KubeGuard HA Schema V1", v1_statements),
             (2, "Centralized Model Registry & Artifact Store V2", v2_statements),
             (3, "Production ML Governance, Training Runs & Evaluation V3", v3_statements),
+            (4, "Multi-Cluster Fleet Observability Schema V4", v4_statements),
         ]

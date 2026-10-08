@@ -125,3 +125,22 @@ webhook:
   existingSecret: ""
   secretKey: "webhook-secret"
 
+fleet:
+  enabled: false
+  role: "agent"
+  hubUrl: ""
+  clusterId: ""
+  clusterName: "default-cluster"
+  region: "ap-south-1"
+  environment: "production"
+  heartbeatIntervalSeconds: 15
+  offlineTimeoutSeconds: 60
+  syncIntervalSeconds: 15
+  batchSize: 100
+  maxBufferEvents: 10000
+  retryInitialDelaySeconds: 1
+  retryMaxDelaySeconds: 60
+  token: ""
+  existingSecret: ""
+  secretKey: "fleet-token"
+

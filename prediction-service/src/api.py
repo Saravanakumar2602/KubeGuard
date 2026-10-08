@@ -46,6 +46,14 @@ from model_store import ModelStore
 from incident_store import IncidentStore
 from incident_manager import IncidentManager
 from healing.engine import HealingEngine
+from fleet.cluster_registry import ClusterRegistry
+from fleet.synchronization import FleetSyncEngine
+from fleet.authorization import FleetAuthorizer
+from fleet.protocol import (
+    ClusterRegistrationRequest,
+    HeartbeatPayload,
+    SyncBatchPayload,
+)
 
 # Global config & logging setup
 config = KubeGuardConfig.from_env()
@@ -129,6 +137,12 @@ class PredictionOrchestrator:
         )
         self.healing_engine = HealingEngine(self.config)
         self.evaluator = ModelEvaluator()
+        self.fleet_registry = ClusterRegistry(
+            backend=self.backend,
+            offline_timeout_seconds=self.config.fleet_offline_timeout_seconds,
+        )
+        self.fleet_sync = FleetSyncEngine(backend=self.backend)
+        self.fleet_authorizer = FleetAuthorizer(global_fleet_token=self.config.fleet_auth_token)
 
         # Training threshold & retraining configs
         self.min_training_samples = self.config.min_training_samples
@@ -799,4 +813,112 @@ def predict(
 def metrics():
     """Expose metrics in Prometheus text format."""
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# -------------------------------------------------------------
+# Fleet Multi-Cluster Observability Endpoints (Phase 28)
+# -------------------------------------------------------------
+def verify_fleet_auth(
+    credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+) -> None:
+    """Verify fleet token for protected /fleet endpoints."""
+    if not config.api_auth_enabled and not config.fleet_auth_token:
+        return
+    token = credentials.credentials if credentials else None
+    if not orchestrator.fleet_authorizer.verify_token(token):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing Fleet authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+@app.post("/fleet/clusters/register", summary="Register a cluster agent in the fleet registry", dependencies=[Depends(verify_fleet_auth)])
+def register_cluster(req: ClusterRegistrationRequest):
+    """Register or update a cluster agent identity in the fleet hub."""
+    record = orchestrator.fleet_registry.register_cluster(req)
+    return record.to_dict()
+
+
+@app.post("/fleet/clusters/{cluster_id}/heartbeat", summary="Record cluster agent heartbeat", dependencies=[Depends(verify_fleet_auth)])
+def record_heartbeat(cluster_id: str, payload: HeartbeatPayload):
+    """Record heartbeat timestamp and agent status for a registered cluster."""
+    payload.cluster_id = cluster_id
+    status = orchestrator.fleet_registry.record_heartbeat(payload)
+    return {"status": status.value, "cluster_id": cluster_id, "received_at": time.time()}
+
+
+@app.post("/fleet/clusters/{cluster_id}/sync", summary="Synchronize telemetry & incident batch from edge cluster", dependencies=[Depends(verify_fleet_auth)])
+def sync_batch(cluster_id: str, batch: SyncBatchPayload):
+    """Ingest a batch of telemetry and incidents from an edge cluster agent idempotently."""
+    batch.cluster_id = cluster_id
+    ack = orchestrator.fleet_sync.ingest_sync_batch(batch)
+    return ack.to_dict()
+
+
+@app.get("/fleet/clusters", summary="List registered fleet clusters", dependencies=[Depends(verify_fleet_auth)])
+def list_fleet_clusters(region: str | None = None, status: str | None = None):
+    """Retrieve list of registered fleet clusters with optional region/status filters."""
+    orchestrator.fleet_registry.update_cluster_statuses()
+    clusters = orchestrator.fleet_registry.list_clusters(region=region, status=status)
+    return [c.to_dict() for c in clusters]
+
+
+@app.get("/fleet/clusters/{cluster_id}", summary="Get specific fleet cluster detail", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_cluster(cluster_id: str):
+    """Retrieve detailed metadata and status for a specific cluster."""
+    orchestrator.fleet_registry.update_cluster_statuses()
+    c = orchestrator.fleet_registry.get_cluster(cluster_id)
+    if not c:
+        raise HTTPException(status_code=404, detail=f"Fleet cluster '{cluster_id}' not found.")
+    return c.to_dict()
+
+
+@app.get("/fleet/health", summary="Get aggregated fleet health overview", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_health():
+    """Retrieve high-level summary of total, online, degraded, and offline clusters."""
+    orchestrator.fleet_registry.update_cluster_statuses()
+    return orchestrator.fleet_sync.get_fleet_health_summary()
+
+
+@app.get("/fleet/incidents", summary="Query fleet-wide aggregated incidents", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_incidents(
+    cluster_id: str | None = None,
+    risk_level: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+):
+    """Query aggregated incidents across all registered fleet clusters with pagination."""
+    return orchestrator.fleet_sync.list_fleet_incidents(
+        cluster_id=cluster_id,
+        risk_level=risk_level,
+        limit=min(max(limit, 1), 200),
+        offset=max(offset, 0),
+    )
+
+
+@app.get("/fleet/metrics", summary="Get aggregated fleet metrics summary", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_metrics():
+    """Retrieve fleet metrics summary across online clusters."""
+    health = orchestrator.fleet_sync.get_fleet_health_summary()
+    return {
+        "status": "success",
+        "fleet_health": health,
+        "backend": orchestrator.backend.backend_type,
+    }
+
+
+@app.get("/fleet/models", summary="Read-only fleet model compatibility rollout status", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_models():
+    """Retrieve read-only model compatibility rollout status across the fleet."""
+    active_rec = orchestrator.model_store.registry.get_active_model()
+    return {
+        "active_model_version": active_rec.model_version if active_rec else None,
+        "feature_schema_version": "1.0.0",
+        "mode": "OBSERVATION_ONLY",
+        "cluster_distribution": [
+            {"cluster_id": c.cluster_id, "active_version": active_rec.model_version if active_rec else 1, "status": c.status}
+            for c in orchestrator.fleet_registry.list_clusters()
+        ],
+    }
 

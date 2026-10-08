@@ -17,6 +17,7 @@ from kubeguard_cli.commands import (
     healing as healing_cmd,
     model as model_cmd,
     backup as backup_cmd,
+    fleet as fleet_cmd,
 )
 
 
@@ -94,6 +95,7 @@ app.command("uninstall")(uninstall_cmd.uninstall)
 app.add_typer(healing_cmd.healing_app, name="healing")
 app.add_typer(model_cmd.model_app, name="model")
 app.add_typer(backup_cmd.backup_app, name="backup")
+app.add_typer(fleet_cmd.fleet_app, name="fleet")
 
 
 

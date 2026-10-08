@@ -51,7 +51,7 @@ def test_backup_creation_and_integrity_verification(initialized_backend, tmp_pat
 
     assert os.path.exists(zip_path)
     assert meta.backup_id == "dr-test-backup-01"
-    assert meta.schema_version == 3
+    assert meta.schema_version >= 3
     assert meta.table_counts["feature_observations"] == 1
     assert len(meta.checksum_sha256) == 64
 

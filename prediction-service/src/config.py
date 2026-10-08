@@ -78,6 +78,21 @@ class KubeGuardConfig:
     ml_canary_duration_seconds: float = 300.0
     ml_promotion_cooldown_seconds: float = 60.0
     ml_keep_versions: int = 5
+    fleet_enabled: bool = False
+    fleet_role: str = "agent"
+    fleet_hub_url: str = ""
+    fleet_cluster_id: str = field(default_factory=lambda: os.environ.get("FLEET_CLUSTER_ID", ""))
+    fleet_cluster_name: str = field(default_factory=lambda: os.environ.get("FLEET_CLUSTER_NAME", "default-cluster"))
+    fleet_region: str = field(default_factory=lambda: os.environ.get("FLEET_REGION", "ap-south-1"))
+    fleet_environment: str = field(default_factory=lambda: os.environ.get("FLEET_ENVIRONMENT", "production"))
+    fleet_heartbeat_interval_seconds: float = 15.0
+    fleet_offline_timeout_seconds: float = 60.0
+    fleet_sync_interval_seconds: float = 15.0
+    fleet_batch_size: int = 100
+    fleet_max_buffer_events: int = 10000
+    fleet_retry_initial_delay_seconds: float = 1.0
+    fleet_retry_max_delay_seconds: float = 60.0
+    fleet_auth_token: str = ""
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -249,6 +264,24 @@ class KubeGuardConfig:
         ml_promotion_cooldown = float(os.environ.get("ML_PROMOTION_COOLDOWN_SECONDS", "60"))
         ml_keep_versions = int(os.environ.get("ML_KEEP_VERSIONS", "5"))
 
+        # 16. Fleet Multi-Cluster config
+        raw_fleet_enabled = os.environ.get("FLEET_ENABLED", "false").strip().lower()
+        fleet_enabled = raw_fleet_enabled in {"true", "1", "yes"}
+        fleet_role = os.environ.get("FLEET_ROLE", "agent").strip().lower()
+        fleet_hub_url = os.environ.get("FLEET_HUB_URL", "").strip()
+        fleet_cluster_id = os.environ.get("FLEET_CLUSTER_ID", "").strip()
+        fleet_cluster_name = os.environ.get("FLEET_CLUSTER_NAME", "default-cluster").strip()
+        fleet_region = os.environ.get("FLEET_REGION", "ap-south-1").strip()
+        fleet_environment = os.environ.get("FLEET_ENVIRONMENT", "production").strip()
+        fleet_heartbeat_interval = float(os.environ.get("FLEET_HEARTBEAT_INTERVAL_SECONDS", "15.0"))
+        fleet_offline_timeout = float(os.environ.get("FLEET_OFFLINE_TIMEOUT_SECONDS", "60.0"))
+        fleet_sync_interval = float(os.environ.get("FLEET_SYNC_INTERVAL_SECONDS", "15.0"))
+        fleet_batch_size = int(os.environ.get("FLEET_BATCH_SIZE", "100"))
+        fleet_max_buffer = int(os.environ.get("FLEET_MAX_BUFFER_EVENTS", "10000"))
+        fleet_retry_initial = float(os.environ.get("FLEET_RETRY_INITIAL_DELAY_SECONDS", "1.0"))
+        fleet_retry_max = float(os.environ.get("FLEET_RETRY_MAX_DELAY_SECONDS", "60.0"))
+        fleet_auth_token = os.environ.get("FLEET_AUTH_TOKEN", "").strip()
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -300,6 +333,21 @@ class KubeGuardConfig:
             ml_canary_duration_seconds=ml_canary_duration,
             ml_promotion_cooldown_seconds=ml_promotion_cooldown,
             ml_keep_versions=ml_keep_versions,
+            fleet_enabled=fleet_enabled,
+            fleet_role=fleet_role,
+            fleet_hub_url=fleet_hub_url,
+            fleet_cluster_id=fleet_cluster_id,
+            fleet_cluster_name=fleet_cluster_name,
+            fleet_region=fleet_region,
+            fleet_environment=fleet_environment,
+            fleet_heartbeat_interval_seconds=fleet_heartbeat_interval,
+            fleet_offline_timeout_seconds=fleet_offline_timeout,
+            fleet_sync_interval_seconds=fleet_sync_interval,
+            fleet_batch_size=fleet_batch_size,
+            fleet_max_buffer_events=fleet_max_buffer,
+            fleet_retry_initial_delay_seconds=fleet_retry_initial,
+            fleet_retry_max_delay_seconds=fleet_retry_max,
+            fleet_auth_token=fleet_auth_token,
         )
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:

@@ -273,6 +273,38 @@ kubeguard_database_recovery_total = Counter(
     ["status"]
 )
 
+# Multi-Cluster Fleet Observability Metrics (Phase 28)
+kubeguard_fleet_clusters_total = Gauge(
+    "kubeguard_fleet_clusters_total",
+    "Current total registered fleet clusters by status",
+    ["status"]
+)
+kubeguard_fleet_events_received_total = Counter(
+    "kubeguard_fleet_events_received_total",
+    "Total fleet telemetry & incident events ingested centrally"
+)
+kubeguard_fleet_events_rejected_total = Counter(
+    "kubeguard_fleet_events_rejected_total",
+    "Total fleet events rejected due to schema or validation errors"
+)
+kubeguard_fleet_sync_batches_total = Counter(
+    "kubeguard_fleet_sync_batches_total",
+    "Total synchronization batch requests processed"
+)
+kubeguard_fleet_sync_failures_total = Counter(
+    "kubeguard_fleet_sync_failures_total",
+    "Total synchronization batch processing failures"
+)
+kubeguard_fleet_buffered_events = Gauge(
+    "kubeguard_fleet_buffered_events",
+    "Current number of queued events in edge agent buffer"
+)
+kubeguard_fleet_heartbeat_age_seconds = Gauge(
+    "kubeguard_fleet_heartbeat_age_seconds",
+    "Elapsed time in seconds since last received heartbeat from cluster",
+    ["cluster_id"]
+)
+
 
 
 def set_model_info_metric(source: str, version: int) -> None:
