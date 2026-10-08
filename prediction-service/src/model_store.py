@@ -58,30 +58,24 @@ class ModelStore:
         self.backend = backend
         self._lock = threading.Lock()
 
+        if not self.backend:
+            from storage.sqlite_backend import SQLiteBackend
+            from storage.migrations import MigrationManager
+            db_file = self.model_path + ".db"
+            self.backend = SQLiteBackend(db_path=db_file)
+            MigrationManager(self.backend).initialize_schema()
+
         # Artifact store selection
         if artifact_store:
             self.artifact_store = artifact_store
-        elif self.backend and self.backend.backend_type == "postgresql":
-            self.artifact_store = DatabaseBlobStore(self.backend)
-        elif self.backend:
-            # For SQLite, use DatabaseBlobStore for HA consistency across stores
-            self.artifact_store = DatabaseBlobStore(self.backend)
         else:
-            base_dir = os.path.dirname(os.path.abspath(self.model_path)) or "."
-            self.artifact_store = LocalArtifactStore(base_dir)
+            self.artifact_store = DatabaseBlobStore(self.backend)
 
         # Registry selection
         if registry:
             self.registry = registry
-        elif self.backend:
-            self.registry = ModelRegistry(self.backend, self.artifact_store)
         else:
-            # Dummy in-memory registry fallback when DB is uninitialized
-            from storage.sqlite_backend import SQLiteBackend
-            dummy_backend = SQLiteBackend(db_path=":memory:")
-            from storage.migrations import MigrationManager
-            MigrationManager(dummy_backend).initialize_schema()
-            self.registry = ModelRegistry(dummy_backend, self.artifact_store)
+            self.registry = ModelRegistry(self.backend, self.artifact_store)
 
     def exists(self) -> bool:
         """Return True if an ACTIVE model artifact exists in the registry or disk."""

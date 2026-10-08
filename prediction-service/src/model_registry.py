@@ -86,7 +86,9 @@ class ModelRegistry:
         feat_schema = metadata.get("feature_schema_version", CURRENT_FEATURE_SCHEMA_VERSION)
         algo = metadata.get("algorithm", DEFAULT_ALGORITHM)
 
-        # Upsert into model_versions
+        # Initial insert uses VALIDATED if promoting to ACTIVE, else status
+        initial_status = ModelState.VALIDATED.value if status == ModelState.ACTIVE.value else status
+
         query_upsert = """
         INSERT INTO model_versions (
             model_version, status, feature_schema_version, algorithm, trained_at,
@@ -99,7 +101,7 @@ class ModelRegistry:
             query_upsert,
             (
                 version,
-                status,
+                initial_status,
                 feat_schema,
                 algo,
                 trained_at,
@@ -119,7 +121,7 @@ class ModelRegistry:
 
         record = ModelVersionRecord(
             model_version=version,
-            status=status,
+            status=initial_status,
             feature_schema_version=feat_schema,
             algorithm=algo,
             trained_at=trained_at,
@@ -140,7 +142,7 @@ class ModelRegistry:
             self.promote_model(version, promoted_by=promoted_by)
 
         logger.info(f"Registered model v{version} (status={status}, SHA256={checksum[:8]}..., samples={sample_count}).")
-        return record
+        return self.get_model(version) or record
 
     def promote_model(self, version: int, promoted_by: str = "orchestrator") -> bool:
         """Transactionally promote model version to ACTIVE state and mark previous ACTIVE model as SUPERSEDED."""
@@ -166,10 +168,10 @@ class ModelRegistry:
             return False
 
         now = time.time()
-        # Mark all current ACTIVE versions as SUPERSEDED
+        # Mark all current ACTIVE versions as SUPERSEDED except target version
         self.backend.execute(
-            "UPDATE model_versions SET status = ?, updated_at = ? WHERE status = ?",
-            (ModelState.SUPERSEDED.value, now, ModelState.ACTIVE.value),
+            "UPDATE model_versions SET status = ?, updated_at = ? WHERE status = ? AND model_version != ?",
+            (ModelState.SUPERSEDED.value, now, ModelState.ACTIVE.value, version),
         )
 
         # Mark target version as ACTIVE

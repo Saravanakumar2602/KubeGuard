@@ -183,6 +183,7 @@ class MigrationManager:
                 feature_names TEXT
             );
             """
+        ]
         blob_type = "BLOB" if is_sqlite else "BYTEA"
 
         v2_statements = [

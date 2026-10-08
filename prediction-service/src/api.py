@@ -141,10 +141,10 @@ class PredictionOrchestrator:
             if not active_rec:
                 return False
 
-            if active_rec.model_version != self.detector.model_version:
+            if not self.detector.is_fitted or active_rec.model_version != self.detector.model_version:
                 logger.info(
-                    f"Model synchronization: Detected active version v{active_rec.model_version} "
-                    f"in registry (In-memory: v{self.detector.model_version}). Synchronizing..."
+                    f"Model synchronization: Loading active version v{active_rec.model_version} "
+                    f"from registry (In-memory: v{self.detector.model_version}, fitted={self.detector.is_fitted}). Synchronizing..."
                 )
                 model_obj, meta = self.model_store.load_model()
                 if model_obj and meta:

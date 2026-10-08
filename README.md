@@ -133,6 +133,18 @@ View firing Prometheus alerts:
 kubeguard alerts
 ```
 
+Inspect Centralized Model Registry status & history:
+```bash
+# Check active model version, SHA-256 checksum, and training sample count
+kubeguard model status
+
+# List model version history
+kubeguard model list
+
+# Rollback active model to previous valid version
+kubeguard model rollback --version 1
+```
+
 ### Viewing Metrics in Prometheus
 Port-forward Prometheus to your local machine:
 ```bash
