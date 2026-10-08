@@ -100,3 +100,18 @@ healing:
   excludedWorkloads: ""
   rbac:
     create: true
+
+database:
+  backend: sqlite
+  postgresql:
+    host: ""
+    port: 5432
+    name: "kubeguard"
+    user: "postgres"
+    password: ""
+    existingSecret: ""
+    secretKey: "db-password"
+    sslMode: "disable"
+    poolSize: 5
+    maxOverflow: 10
+

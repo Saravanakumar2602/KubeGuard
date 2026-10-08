@@ -32,16 +32,14 @@ DEFAULT_FEATURE_NAMES = [
 from metrics import kubeguard_model_load_total
 
 
+from storage.database import DatabaseBackend
+
+
 class ModelStore:
     """Manages model artifact serialization, loading, and metadata tracking."""
 
-    def __init__(self, model_path: Optional[str] = None) -> None:
-        """Initialize ModelStore.
-
-        Args:
-            model_path: Path to serialized model file (.joblib). Defaults to MODEL_PATH
-                        env var or '/data/kubeguard-isolation-forest.joblib'.
-        """
+    def __init__(self, model_path: Optional[str] = None, backend: Optional[DatabaseBackend] = None) -> None:
+        """Initialize ModelStore with path and optional DatabaseBackend."""
         if model_path:
             self.model_path = model_path
         else:
@@ -50,6 +48,7 @@ class ModelStore:
             )
 
         self.meta_path = self.model_path + ".json"
+        self.backend = backend
         self._lock = threading.Lock()
 
     def exists(self) -> bool:
@@ -110,6 +109,29 @@ class ModelStore:
             try:
                 joblib.dump(payload, temp_path)
                 os.replace(temp_path, self.model_path)
+                if self.backend:
+                    try:
+                        self.backend.execute(
+                            """
+                            INSERT INTO model_metadata (
+                                model_version, trained_at, trained_at_timestamp, training_sample_count,
+                                model_source, contamination, random_state, feature_names
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                version,
+                                metadata["trained_at"],
+                                metadata["trained_at_timestamp"],
+                                training_sample_count,
+                                model_source,
+                                0.05,
+                                42,
+                                ",".join(DEFAULT_FEATURE_NAMES),
+                            ),
+                        )
+                    except Exception as db_err:
+                        logger.warning(f"Failed to record model metadata in DB: {db_err}")
+
                 logger.info(
                     f"Saved model (version {version}, source={model_source}, samples={training_sample_count}) to {self.model_path}"
                 )

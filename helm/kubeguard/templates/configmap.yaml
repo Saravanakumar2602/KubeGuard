@@ -29,6 +29,16 @@ data:
   HEALING_ALLOWED_ACTIONS: {{ .Values.healing.allowedActions | quote }}
   HEALING_EXCLUDED_NAMESPACES: {{ .Values.healing.excludedNamespaces | quote }}
   HEALING_EXCLUDED_WORKLOADS: {{ .Values.healing.excludedWorkloads | quote }}
+  DATABASE_BACKEND: {{ .Values.database.backend | quote }}
+  DATABASE_HOST: {{ .Values.database.postgresql.host | quote }}
+  DATABASE_PORT: {{ .Values.database.postgresql.port | quote }}
+  DATABASE_NAME: {{ .Values.database.postgresql.name | quote }}
+  DATABASE_USER: {{ .Values.database.postgresql.user | quote }}
+  DATABASE_SSLMODE: {{ .Values.database.postgresql.sslMode | quote }}
+  DATABASE_POOL_SIZE: {{ .Values.database.postgresql.poolSize | quote }}
+  DATABASE_MAX_OVERFLOW: {{ .Values.database.postgresql.maxOverflow | quote }}
+  REPLICA_COUNT: {{ .Values.replicaCount | quote }}
+
 
 
 

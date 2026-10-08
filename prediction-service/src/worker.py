@@ -181,11 +181,24 @@ class MonitoringWorker:
                         try:
                             sample_count = self.orchestrator.feature_store.count_features()
                             if sample_count >= self.orchestrator.min_training_samples:
-                                logger.info(
-                                    f"Retraining interval elapsed and {sample_count} samples available. "
-                                    "Retraining historical Isolation Forest model..."
-                                )
-                                self.orchestrator.train_historical_model()
+                                lock_key = "model_training_lock"
+                                lock_owner = f"worker-{os.getpid()}"
+                                acquired = True
+                                if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "acquire_lock"):
+                                    acquired = self.orchestrator.backend.acquire_lock(lock_key, lock_owner, ttl_seconds=300.0)
+
+                                if acquired:
+                                    try:
+                                        logger.info(
+                                            f"Retraining interval elapsed and {sample_count} samples available. "
+                                            "Retraining historical Isolation Forest model..."
+                                        )
+                                        self.orchestrator.train_historical_model()
+                                    finally:
+                                        if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "release_lock"):
+                                            self.orchestrator.backend.release_lock(lock_key, lock_owner)
+                                else:
+                                    logger.info("Model retraining lock active on another replica. Skipping simultaneous retraining.")
                         except Exception as retrain_err:
                             logger.error(f"Error during periodic model retraining: {retrain_err}")
 

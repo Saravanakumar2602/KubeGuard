@@ -95,10 +95,27 @@ class PredictionOrchestrator:
         self.detector = IsolationForestDetector(contamination=0.1, random_state=42)
         self.rule_engine = RuleEngine()
 
+        # Database backend selection & initialization
+        if self.config.database_backend == "postgresql":
+            from storage.postgres_backend import PostgresBackend
+            self.backend = PostgresBackend(
+                host=self.config.database_host,
+                port=self.config.database_port,
+                dbname=self.config.database_name,
+                user=self.config.database_user,
+                password=self.config.database_password,
+                sslmode=self.config.database_sslmode,
+                pool_size=self.config.database_pool_size,
+                max_overflow=self.config.database_max_overflow,
+            )
+        else:
+            from storage.sqlite_backend import SQLiteBackend
+            self.backend = SQLiteBackend(db_path=self.config.feature_store_path)
+
         # Persistent storage & model stores
-        self.feature_store = FeatureStore(db_path=self.config.feature_store_path)
-        self.model_store = ModelStore(model_path=self.config.model_path)
-        self.incident_store = IncidentStore(db_path=self.config.feature_store_path)
+        self.feature_store = FeatureStore(backend=self.backend)
+        self.model_store = ModelStore(model_path=self.config.model_path, backend=self.backend)
+        self.incident_store = IncidentStore(backend=self.backend)
         self.incident_manager = IncidentManager(
             incident_store=self.incident_store,
             alertmanager_url=self.config.alertmanager_url,
@@ -401,11 +418,20 @@ def health():
 
 @app.get("/ready")
 def ready(response: Response):
-    """Readiness endpoint verifying application initialization and background worker state."""
-    if worker._thread is not None and worker._thread.is_alive():
-        return {"status": "ready"}
-    response.status_code = 530
-    return {"status": "not ready"}
+    """Readiness endpoint verifying database connectivity and background worker state."""
+    db_ok = orchestrator.backend.is_healthy()
+    worker_ok = worker._thread is not None and worker._thread.is_alive()
+
+    if db_ok and worker_ok:
+        return {"status": "ready", "database": "connected", "backend": orchestrator.backend.backend_type}
+
+    response.status_code = 503
+    return {
+        "status": "not_ready",
+        "database": "connected" if db_ok else "unreachable",
+        "worker": "running" if worker_ok else "stopped",
+        "backend": orchestrator.backend.backend_type,
+    }
 
 
 @app.get("/incidents", summary="Query active and resolved incidents", dependencies=[Depends(verify_api_token)])

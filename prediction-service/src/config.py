@@ -55,6 +55,16 @@ class KubeGuardConfig:
     )
     healing_excluded_workloads: List[str] = field(default_factory=list)
     healing_pod_evict_respect_pdb: bool = True
+    database_backend: str = "sqlite"
+    database_host: str = "localhost"
+    database_port: int = 5432
+    database_name: str = "kubeguard"
+    database_user: str = "postgres"
+    database_password: str = ""
+    database_sslmode: str = "disable"
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+    replica_count: int = 1
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -178,6 +188,28 @@ class KubeGuardConfig:
         raw_h_exc_wl = os.environ.get("HEALING_EXCLUDED_WORKLOADS", "")
         healing_excluded_workloads = [wl.strip() for wl in raw_h_exc_wl.split(",") if wl.strip()]
 
+        # 13. Database & HA config
+        database_backend = os.environ.get("DATABASE_BACKEND", "sqlite").strip().lower()
+        if database_backend not in {"sqlite", "postgresql"}:
+            raise ValueError(f"Invalid DATABASE_BACKEND '{database_backend}'. Must be 'sqlite' or 'postgresql'.")
+
+        database_host = os.environ.get("DATABASE_HOST", "localhost").strip()
+        database_port = int(os.environ.get("DATABASE_PORT", "5432"))
+        database_name = os.environ.get("DATABASE_NAME", "kubeguard").strip()
+        database_user = os.environ.get("DATABASE_USER", "postgres").strip()
+        database_password = os.environ.get("DATABASE_PASSWORD", "")
+        database_sslmode = os.environ.get("DATABASE_SSLMODE", "disable").strip()
+        database_pool_size = int(os.environ.get("DATABASE_POOL_SIZE", "5"))
+        database_max_overflow = int(os.environ.get("DATABASE_MAX_OVERFLOW", "10"))
+        replica_count = int(os.environ.get("REPLICA_COUNT", "1"))
+
+        # Startup Validation Rules
+        if database_backend == "sqlite" and replica_count > 1:
+            raise ValueError("PostgreSQL is required for multi-replica KubeGuard deployments (database.backend=sqlite with replicaCount > 1 is invalid).")
+
+        if database_backend == "postgresql" and not database_host:
+            raise ValueError("DATABASE_HOST must be provided when DATABASE_BACKEND=postgresql.")
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -206,6 +238,16 @@ class KubeGuardConfig:
             healing_allowed_actions=healing_allowed_actions,
             healing_excluded_namespaces=healing_excluded_namespaces,
             healing_excluded_workloads=healing_excluded_workloads,
+            database_backend=database_backend,
+            database_host=database_host,
+            database_port=database_port,
+            database_name=database_name,
+            database_user=database_user,
+            database_password=database_password,
+            database_sslmode=database_sslmode,
+            database_pool_size=database_pool_size,
+            database_max_overflow=database_max_overflow,
+            replica_count=replica_count,
         )
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:
@@ -215,7 +257,11 @@ class KubeGuardConfig:
         target_logger.info(f"  Alertmanager URL         : {self.alertmanager_url}")
         target_logger.info(f"  Monitoring Interval      : {self.monitor_interval_seconds}s")
         target_logger.info(f"  Monitoring Namespaces    : {','.join(self.monitor_namespaces)}")
-        target_logger.info(f"  Feature Store Path       : {self.feature_store_path}")
+        target_logger.info(f"  Database Backend         : {self.database_backend} (Replicas: {self.replica_count})")
+        if self.database_backend == "postgresql":
+            target_logger.info(f"  PostgreSQL Host/Port/DB  : {self.database_host}:{self.database_port}/{self.database_name}")
+        else:
+            target_logger.info(f"  Feature Store Path       : {self.feature_store_path}")
         target_logger.info(f"  Feature Retention Days   : {self.feature_retention_days} days")
         target_logger.info(f"  Model Path               : {self.model_path}")
         target_logger.info(f"  Minimum Training Samples : {self.min_training_samples}")

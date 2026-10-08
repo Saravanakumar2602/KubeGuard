@@ -60,9 +60,9 @@ class TestKubeGuardAPI(unittest.TestCase):
             orchestrator.client.base_url = original_base
 
     def test_ready_endpoint(self):
-        """Verify GET /ready returns 200 when ready."""
+        """Verify GET /ready returns 200 or 503 depending on worker/db status."""
         response = self.client.get("/ready")
-        self.assertIn(response.status_code, [200, 530])
+        self.assertIn(response.status_code, [200, 503, 530])
 
     def test_metrics_endpoint(self):
         """Verify GET /metrics returns 200 and contains kubeguard metrics format."""

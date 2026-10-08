@@ -286,6 +286,47 @@ healing:
   excludedNamespaces: "kube-system,monitoring,kubeguard"
 ```
 
+---
+
+## Centralized State & High Availability (Phase 23)
+
+KubeGuard AI supports horizontal scaling across multiple active replicas (`replicaCount > 1`) when backed by a centralized **PostgreSQL** database.
+
+### Single-Replica vs. Multi-Replica HA Architecture
+
+| Feature | Single-Replica (Development) | Multi-Replica (Production HA) |
+|---|---|---|
+| **Database Backend** | `sqlite` (default) | `postgresql` |
+| **Replica Count** | `replicaCount: 1` | `replicaCount: 3` (or more) |
+| **Persistence** | Embedded SQLite file on PVC | Centralized PostgreSQL database |
+| **Distributed Lock** | Thread-level Lock | Database-backed atomic `healing_locks` |
+| **Cooldown / Limits** | Single-replica state | Cluster-wide shared DB state |
+| **Model Retraining** | Local worker thread | Distributed DB training lock |
+
+### Configuring PostgreSQL via Helm
+To deploy multi-replica KubeGuard with PostgreSQL:
+
+```yaml
+replicaCount: 3
+
+database:
+  backend: postgresql
+  postgresql:
+    host: "postgres.monitoring.svc.cluster.local"
+    port: 5432
+    name: "kubeguard"
+    user: "kubeguard"
+    existingSecret: "kubeguard-db-credentials"
+    secretKey: "db-password"
+    sslMode: "require"
+    poolSize: 10
+    maxOverflow: 20
+```
+
+> [!IMPORTANT]
+> Running multiple KubeGuard replicas (`replicaCount > 1`) with SQLite backend (`database.backend = sqlite`) is blocked at startup to prevent state divergence and duplicate auto-healing actions.
+
+
 
 KubeGuard uses GitHub Actions for continuous integration and automated releases.
 

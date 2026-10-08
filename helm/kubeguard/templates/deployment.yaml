@@ -153,6 +153,61 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: HEALING_EXCLUDED_WORKLOADS
+        - name: DATABASE_BACKEND
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_BACKEND
+        - name: DATABASE_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_HOST
+        - name: DATABASE_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_PORT
+        - name: DATABASE_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_NAME
+        - name: DATABASE_USER
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_USER
+        - name: DATABASE_SSLMODE
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_SSLMODE
+        - name: DATABASE_POOL_SIZE
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_POOL_SIZE
+        - name: DATABASE_MAX_OVERFLOW
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DATABASE_MAX_OVERFLOW
+        - name: REPLICA_COUNT
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: REPLICA_COUNT
+        {{- if and .Values.database (eq .Values.database.backend "postgresql") .Values.database.postgresql.existingSecret }}
+        - name: DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.database.postgresql.existingSecret }}
+              key: {{ .Values.database.postgresql.secretKey | default "db-password" }}
+        {{- else if and .Values.database (eq .Values.database.backend "postgresql") .Values.database.postgresql.password }}
+        - name: DATABASE_PASSWORD
+          value: {{ .Values.database.postgresql.password | quote }}
+        {{- end }}
         - name: API_AUTH_ENABLED
           value: {{ if and .Values.auth .Values.auth.enabled }}"true"{{ else }}"false"{{ end }}
         {{- if and .Values.auth .Values.auth.enabled }}

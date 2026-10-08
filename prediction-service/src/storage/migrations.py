@@ -1,0 +1,190 @@
+"""Database schema migration manager for SQLite and PostgreSQL backends."""
+
+from __future__ import annotations
+
+import logging
+from typing import List, Tuple
+from storage.database import DatabaseBackend
+
+logger = logging.getLogger("kubeguard-storage-migrations")
+
+
+class MigrationManager:
+    """Manages versioned database migrations for KubeGuard persistence layers."""
+
+    def __init__(self, backend: DatabaseBackend) -> None:
+        self.backend = backend
+
+    def initialize_schema(self) -> None:
+        """Apply all missing schema migrations in sequence."""
+        self._ensure_version_table()
+        current_version = self.get_current_version()
+        logger.info(f"Current database schema version: {current_version} (Backend: {self.backend.backend_type})")
+
+        migrations = self._get_migrations()
+        for version, description, sql_statements in migrations:
+            if version > current_version:
+                logger.info(f"Applying migration v{version}: {description}")
+                for sql in sql_statements:
+                    self.backend.execute(sql)
+                self._record_version(version, description)
+                logger.info(f"Successfully applied migration v{version}")
+
+    def _ensure_version_table(self) -> None:
+        if self.backend.backend_type == "sqlite":
+            sql = """
+            CREATE TABLE IF NOT EXISTS schema_versions (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at REAL NOT NULL
+            );
+            """
+        else:
+            sql = """
+            CREATE TABLE IF NOT EXISTS schema_versions (
+                version INTEGER PRIMARY KEY,
+                description VARCHAR(255) NOT NULL,
+                applied_at DOUBLE PRECISION NOT NULL
+            );
+            """
+        self.backend.execute(sql)
+
+    def get_current_version(self) -> int:
+        res = self.backend.fetchone("SELECT MAX(version) as max_ver FROM schema_versions")
+        if res and res.get("max_ver") is not None:
+            return int(res["max_ver"])
+        return 0
+
+    def _record_version(self, version: int, description: str) -> None:
+        import time
+        self.backend.execute(
+            "INSERT INTO schema_versions (version, description, applied_at) VALUES (?, ?, ?)",
+            (version, description, time.time()),
+        )
+
+    def _get_migrations(self) -> List[Tuple[int, str, List[str]]]:
+        is_sqlite = self.backend.backend_type == "sqlite"
+        pk_auto = "INTEGER PRIMARY KEY AUTOINCREMENT" if is_sqlite else "SERIAL PRIMARY KEY"
+        real_type = "REAL" if is_sqlite else "DOUBLE PRECISION"
+
+        v1_statements = [
+            f"""
+            CREATE TABLE IF NOT EXISTS feature_observations (
+                id {pk_auto},
+                timestamp {real_type} NOT NULL,
+                namespace VARCHAR(255) NOT NULL,
+                pod VARCHAR(255) NOT NULL,
+                cpu_current {real_type},
+                cpu_average {real_type},
+                cpu_max {real_type},
+                cpu_min {real_type},
+                cpu_trend {real_type},
+                memory_current {real_type},
+                memory_average {real_type},
+                memory_max {real_type},
+                memory_min {real_type},
+                memory_trend {real_type},
+                restart_count INTEGER
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_ns_pod_ts ON feature_observations (namespace, pod, timestamp);",
+            "CREATE INDEX IF NOT EXISTS idx_ts ON feature_observations (timestamp);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS incidents (
+                id {pk_auto},
+                incident_id VARCHAR(255) UNIQUE NOT NULL,
+                namespace VARCHAR(255) NOT NULL,
+                pod VARCHAR(255) NOT NULL,
+                created_at {real_type} NOT NULL,
+                updated_at {real_type} NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                risk_level VARCHAR(50) NOT NULL,
+                risk_score INTEGER NOT NULL,
+                recommendation TEXT NOT NULL
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_inc_id ON incidents (incident_id);",
+            "CREATE INDEX IF NOT EXISTS idx_inc_ns_pod_status ON incidents (namespace, pod, status);",
+            "CREATE INDEX IF NOT EXISTS idx_inc_status ON incidents (status);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS incident_signals (
+                id {pk_auto},
+                incident_id VARCHAR(255) NOT NULL,
+                signal_name VARCHAR(255) NOT NULL,
+                severity VARCHAR(50) NOT NULL,
+                value TEXT,
+                description TEXT,
+                detected_at VARCHAR(100) NOT NULL
+            );
+            """,
+
+            f"""
+            CREATE TABLE IF NOT EXISTS incident_events (
+                id {pk_auto},
+                incident_id VARCHAR(255) NOT NULL,
+                timestamp VARCHAR(100) NOT NULL,
+                event_type VARCHAR(100) NOT NULL,
+                description TEXT NOT NULL,
+                severity VARCHAR(50) NOT NULL
+            );
+            """,
+
+            f"""
+            CREATE TABLE IF NOT EXISTS incident_alerts (
+                id {pk_auto},
+                incident_id VARCHAR(255) NOT NULL,
+                alert_name VARCHAR(255) NOT NULL,
+                severity VARCHAR(50) NOT NULL,
+                fired_at VARCHAR(100) NOT NULL,
+                resolved_at VARCHAR(100)
+            );
+            """,
+
+            f"""
+            CREATE TABLE IF NOT EXISTS healing_attempts (
+                id {pk_auto},
+                attempt_id VARCHAR(255) UNIQUE NOT NULL,
+                incident_id VARCHAR(255) NOT NULL,
+                namespace VARCHAR(255) NOT NULL,
+                pod VARCHAR(255) NOT NULL,
+                action VARCHAR(100) NOT NULL,
+                reason TEXT NOT NULL,
+                requested_at {real_type} NOT NULL,
+                completed_at {real_type},
+                status VARCHAR(50) NOT NULL,
+                dry_run INTEGER NOT NULL,
+                verification_result TEXT,
+                error_message TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_healing_inc ON healing_attempts (incident_id);",
+
+            """
+            CREATE TABLE IF NOT EXISTS healing_locks (
+                lock_key VARCHAR(255) PRIMARY KEY,
+                owner_id VARCHAR(255) NOT NULL,
+                acquired_at DOUBLE PRECISION NOT NULL,
+                expires_at DOUBLE PRECISION NOT NULL
+            );
+            """,
+
+            f"""
+            CREATE TABLE IF NOT EXISTS model_metadata (
+                id {pk_auto},
+                model_version INTEGER UNIQUE NOT NULL,
+                trained_at VARCHAR(100) NOT NULL,
+                trained_at_timestamp {real_type} NOT NULL,
+                training_sample_count INTEGER NOT NULL,
+                model_source VARCHAR(100) NOT NULL,
+                contamination {real_type},
+                random_state INTEGER,
+                feature_names TEXT
+            );
+            """
+        ]
+
+        return [
+            (1, "Initial KubeGuard HA Schema V1", v1_statements),
+        ]
