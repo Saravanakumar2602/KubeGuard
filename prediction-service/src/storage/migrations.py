@@ -289,6 +289,7 @@ class MigrationManager:
         ]
 
         v4_statements = [
+
             f"""
             CREATE TABLE IF NOT EXISTS fleet_clusters (
                 cluster_id VARCHAR(255) PRIMARY KEY,
@@ -370,9 +371,120 @@ class MigrationManager:
             "CREATE INDEX IF NOT EXISTS idx_ft_ts ON fleet_telemetry (timestamp);"
         ]
 
+        v5_statements = [
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_model_rollouts (
+                rollout_id VARCHAR(255) PRIMARY KEY,
+                model_version INTEGER NOT NULL,
+                strategy VARCHAR(50) NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                target_clusters_json TEXT,
+                rollout_percentage INTEGER DEFAULT 100,
+                stage INTEGER DEFAULT 1,
+                approval_status VARCHAR(50) NOT NULL,
+                created_by VARCHAR(100) NOT NULL,
+                created_at {real_type} NOT NULL,
+                updated_at {real_type} NOT NULL,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fmr_status ON fleet_model_rollouts (status);",
+            "CREATE INDEX IF NOT EXISTS idx_fmr_mv ON fleet_model_rollouts (model_version);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_model_cluster_state (
+                id {pk_auto},
+                rollout_id VARCHAR(255) NOT NULL,
+                cluster_id VARCHAR(255) NOT NULL,
+                desired_model_version INTEGER NOT NULL,
+                actual_model_version INTEGER,
+                status VARCHAR(50) NOT NULL,
+                validation_reason TEXT,
+                updated_at {real_type} NOT NULL,
+                details_json TEXT,
+                UNIQUE(rollout_id, cluster_id)
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fmcs_cid ON fleet_model_cluster_state (cluster_id);",
+            "CREATE INDEX IF NOT EXISTS idx_fmcs_status ON fleet_model_cluster_state (status);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_policy_versions (
+                policy_id VARCHAR(255) NOT NULL,
+                version INTEGER NOT NULL,
+                checksum VARCHAR(128) NOT NULL,
+                schema_version INTEGER NOT NULL DEFAULT 1,
+                policy_json TEXT NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                created_by VARCHAR(100) NOT NULL,
+                created_at {real_type} NOT NULL,
+                updated_at {real_type} NOT NULL,
+                PRIMARY KEY (policy_id, version)
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fpv_status ON fleet_policy_versions (status);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_policy_rollouts (
+                rollout_id VARCHAR(255) PRIMARY KEY,
+                policy_id VARCHAR(255) NOT NULL,
+                version INTEGER NOT NULL,
+                strategy VARCHAR(50) NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                target_clusters_json TEXT,
+                approval_status VARCHAR(50) NOT NULL,
+                created_by VARCHAR(100) NOT NULL,
+                created_at {real_type} NOT NULL,
+                updated_at {real_type} NOT NULL,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fpr_status ON fleet_policy_rollouts (status);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_policy_cluster_state (
+                id {pk_auto},
+                rollout_id VARCHAR(255) NOT NULL,
+                cluster_id VARCHAR(255) NOT NULL,
+                policy_id VARCHAR(255) NOT NULL,
+                desired_version INTEGER NOT NULL,
+                actual_version INTEGER,
+                status VARCHAR(50) NOT NULL,
+                validation_reason TEXT,
+                updated_at {real_type} NOT NULL,
+                details_json TEXT,
+                UNIQUE(rollout_id, cluster_id)
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fpcs_cid ON fleet_policy_cluster_state (cluster_id);",
+            "CREATE INDEX IF NOT EXISTS idx_fpcs_status ON fleet_policy_cluster_state (status);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS fleet_governance_audit (
+                id {pk_auto},
+                entity_type VARCHAR(50) NOT NULL,
+                entity_id VARCHAR(255) NOT NULL,
+                version INTEGER NOT NULL,
+                action VARCHAR(50) NOT NULL,
+                actor VARCHAR(100) NOT NULL,
+                target_cluster VARCHAR(255),
+                result VARCHAR(50) NOT NULL,
+                reason TEXT,
+                timestamp {real_type} NOT NULL,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_fga_entity ON fleet_governance_audit (entity_type, entity_id);",
+            "CREATE INDEX IF NOT EXISTS idx_fga_action ON fleet_governance_audit (action);",
+            "CREATE INDEX IF NOT EXISTS idx_fga_ts ON fleet_governance_audit (timestamp);"
+        ]
+
         return [
             (1, "Initial KubeGuard HA Schema V1", v1_statements),
             (2, "Centralized Model Registry & Artifact Store V2", v2_statements),
             (3, "Production ML Governance, Training Runs & Evaluation V3", v3_statements),
             (4, "Multi-Cluster Fleet Observability Schema V4", v4_statements),
+            (5, "Global ML Distribution & Policy Governance Schema V5", v5_statements),
         ]
+

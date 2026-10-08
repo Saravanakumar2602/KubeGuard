@@ -129,7 +129,19 @@ class BackupRestoreEngine:
             "training_runs",
             "model_evaluations",
             "model_governance_audit",
+            "fleet_clusters",
+            "fleet_heartbeats",
+            "fleet_sync_state",
+            "fleet_incidents",
+            "fleet_telemetry",
+            "fleet_model_rollouts",
+            "fleet_model_cluster_state",
+            "fleet_policy_versions",
+            "fleet_policy_rollouts",
+            "fleet_policy_cluster_state",
+            "fleet_governance_audit",
         ]
+
 
         table_data = {}
         table_counts = {}
@@ -289,7 +301,19 @@ class BackupRestoreEngine:
                 "training_runs",
                 "model_evaluations",
                 "model_governance_audit",
+                "fleet_clusters",
+                "fleet_heartbeats",
+                "fleet_sync_state",
+                "fleet_incidents",
+                "fleet_telemetry",
+                "fleet_model_rollouts",
+                "fleet_model_cluster_state",
+                "fleet_policy_versions",
+                "fleet_policy_rollouts",
+                "fleet_policy_cluster_state",
+                "fleet_governance_audit",
             ]
+
 
             for tbl in restore_order:
                 if tbl not in table_data:
