@@ -1,4 +1,4 @@
-"""Policy engine for auto-healing decision checks."""
+"""Policy engine for auto-healing decision checks and action selection."""
 
 from __future__ import annotations
 
@@ -28,11 +28,47 @@ class PolicyDecision:
     risk_score: int
 
 
+class ActionSelector:
+    """Selects the least disruptive valid remediation action based on context and allowlist."""
+
+    def select_action(
+        self,
+        pod: str,
+        recommendation: str = "",
+        allowed_actions: Optional[List[str]] = None,
+        requested_action: Optional[HealingAction] = None,
+    ) -> HealingAction:
+        if requested_action and requested_action != HealingAction.NONE:
+            return requested_action
+
+        allowed = [a.lower().strip() for a in (allowed_actions or ["restart"])]
+
+        rec_lower = (recommendation or "").lower()
+
+        if ("rollout_restart" in allowed or "rolloutrestart" in allowed) and ("rollout" in rec_lower or "deployment" in rec_lower):
+            return HealingAction.ROLLOUT_RESTART
+
+        if ("pod_evict" in allowed or "podevict" in allowed or "evict" in allowed) and "evict" in rec_lower:
+            return HealingAction.POD_EVICT
+
+        if "restart" in allowed:
+            return HealingAction.RESTART_POD
+
+        if "rollout_restart" in allowed or "rolloutrestart" in allowed:
+            return HealingAction.ROLLOUT_RESTART
+
+        if "pod_evict" in allowed or "podevict" in allowed or "evict" in allowed:
+            return HealingAction.POD_EVICT
+
+        return HealingAction.NONE
+
+
 class HealingPolicy:
     """Evaluates safety rules and constraints before permitting remediation actions."""
 
     def __init__(self, config: KubeGuardConfig) -> None:
         self.config = config
+        self.selector = ActionSelector()
 
     def evaluate(
         self,
@@ -45,6 +81,8 @@ class HealingPolicy:
         last_action_timestamp: Optional[float] = None,
         hourly_action_count: int = 0,
         active_attempt_running: bool = False,
+        recommendation: str = "",
+        requested_action: Optional[HealingAction] = None,
     ) -> PolicyDecision:
         """Evaluate 10 safety conditions to determine if healing is allowed."""
 
@@ -62,7 +100,7 @@ class HealingPolicy:
                 risk_score=risk_score,
             )
 
-        # 2. Risk level check (HIGH risk only in Phase 20)
+        # 2. Risk level check (HIGH risk requirement)
         if self.config.healing_require_high_risk and risk_level != "HIGH":
             return PolicyDecision(
                 allowed=False,
@@ -121,12 +159,19 @@ class HealingPolicy:
                 risk_score=risk_score,
             )
 
-        # 6. Action allowlist check
-        if "restart" not in self.config.healing_allowed_actions:
+        # 6. Action Selection & Allowlist Check
+        selected_action = self.selector.select_action(
+            pod=pod,
+            recommendation=recommendation,
+            allowed_actions=self.config.healing_allowed_actions,
+            requested_action=requested_action,
+        )
+
+        if selected_action == HealingAction.NONE:
             return PolicyDecision(
                 allowed=False,
                 action=HealingAction.NONE,
-                reason="Action 'restart' is not in allowedActions configuration list.",
+                reason="No configured action in allowedActions configuration list is valid.",
                 dry_run=self.config.healing_dry_run,
                 incident_id=incident_id,
                 namespace=namespace,
@@ -182,8 +227,8 @@ class HealingPolicy:
         # Approved!
         return PolicyDecision(
             allowed=True,
-            action=HealingAction.RESTART_POD,
-            reason="All policy safety conditions satisfied for pod restart.",
+            action=selected_action,
+            reason=f"All policy safety conditions satisfied for {selected_action.value}.",
             dry_run=self.config.healing_dry_run,
             incident_id=incident_id,
             namespace=namespace,

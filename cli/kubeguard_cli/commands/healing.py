@@ -160,11 +160,12 @@ def history(
                 if "T" in ts:
                     ts = ts.split("T")[1].rstrip("Z")
 
+                target = r.get("pod") or r.get("workload", "")
                 rows.append([
                     r.get("attempt_id", "")[:12],
                     r.get("incident_id", "")[:12],
                     r.get("namespace", ""),
-                    r.get("pod", ""),
+                    target,
                     r.get("action", ""),
                     st_styled,
                     dry_run_str,

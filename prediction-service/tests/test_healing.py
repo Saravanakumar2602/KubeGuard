@@ -271,5 +271,157 @@ class TestHealingEngine(unittest.TestCase):
         self.k8s.restart_pod.assert_called_once_with(namespace="demo", pod_name="app-1")
 
 
+class TestActionSelector(unittest.TestCase):
+    """Test safe ActionSelector layer."""
+
+    def test_select_pod_restart_default(self):
+        from healing.policy import ActionSelector
+        selector = ActionSelector()
+        action = selector.select_action(
+            risk_level="HIGH",
+            pod="app-1",
+            workload="app",
+            allowed_actions=["restart", "rollout_restart", "pod_evict"],
+        )
+        self.assertEqual(action, HealingAction.RESTART_POD)
+
+    def test_select_rollout_restart(self):
+        from healing.policy import ActionSelector
+        selector = ActionSelector()
+        action = selector.select_action(
+            risk_level="HIGH",
+            pod="",
+            workload="api-deployment",
+            target_kind="Deployment",
+            allowed_actions=["restart", "rollout_restart", "pod_evict"],
+        )
+        self.assertEqual(action, HealingAction.ROLLOUT_RESTART)
+
+    def test_select_pod_evict(self):
+        from healing.policy import ActionSelector
+        selector = ActionSelector()
+        action = selector.select_action(
+            risk_level="HIGH",
+            pod="worker-1",
+            workload="",
+            preferred_action="pod_evict",
+            allowed_actions=["restart", "rollout_restart", "pod_evict"],
+        )
+        self.assertEqual(action, HealingAction.POD_EVICT)
+
+    def test_action_not_in_allowlist_fallback(self):
+        from healing.policy import ActionSelector
+        selector = ActionSelector()
+        action = selector.select_action(
+            risk_level="HIGH",
+            pod="app-1",
+            allowed_actions=["restart"],
+            preferred_action="pod_evict",
+        )
+        self.assertEqual(action, HealingAction.RESTART_POD)
+
+
+class TestMultiActionExecutor(unittest.TestCase):
+    """Test Rollout Restart and Pod Eviction in K8sExecutor."""
+
+    @patch("kubernetes.client.AppsV1Api")
+    @patch("kubernetes.config.load_incluster_config")
+    def test_rollout_restart_success(self, mock_k8s_config, mock_apps_v1):
+        mock_apps_inst = MagicMock()
+        mock_apps_v1.return_value = mock_apps_inst
+
+        executor = K8sExecutor()
+        res = executor.rollout_restart_deployment("demo", "api-deployment")
+
+        self.assertTrue(res.success)
+        mock_apps_inst.patch_namespaced_deployment.assert_called_once()
+        args, kwargs = mock_apps_inst.patch_namespaced_deployment.call_args
+        self.assertEqual(kwargs.get("name"), "api-deployment")
+        self.assertEqual(kwargs.get("namespace"), "demo")
+
+    @patch("kubernetes.client.AppsV1Api")
+    @patch("kubernetes.config.load_incluster_config")
+    def test_rollout_restart_not_found(self, mock_k8s_config, mock_apps_v1):
+        mock_apps_inst = MagicMock()
+        mock_apps_v1.return_value = mock_apps_inst
+        mock_apps_inst.patch_namespaced_deployment.side_effect = Exception("Deployment not found")
+
+        executor = K8sExecutor()
+        res = executor.rollout_restart_deployment("demo", "nonexistent-deployment")
+
+        self.assertFalse(res.success)
+
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
+    def test_pod_eviction_success(self, mock_k8s_config, mock_core_v1):
+        mock_v1_inst = MagicMock()
+        mock_core_v1.return_value = mock_v1_inst
+
+        executor = K8sExecutor()
+        res = executor.evict_pod("demo", "worker-1")
+
+        self.assertTrue(res.success)
+        mock_v1_inst.create_namespaced_pod_eviction.assert_called_once()
+
+    @patch("kubernetes.client.CoreV1Api")
+    @patch("kubernetes.config.load_incluster_config")
+    def test_pod_eviction_pdb_blocked(self, mock_k8s_config, mock_core_v1):
+        from kubernetes.client.exceptions import ApiException
+        mock_v1_inst = MagicMock()
+        mock_core_v1.return_value = mock_v1_inst
+        # Simulate PDB 429 Too Many Requests
+        mock_v1_inst.create_namespaced_pod_eviction.side_effect = ApiException(status=429, reason="Cannot evict pod due to PDB")
+
+        executor = K8sExecutor()
+        res = executor.evict_pod("demo", "worker-1")
+
+        self.assertFalse(res.success)
+        self.assertTrue(res.metadata.get("pdb_blocked"))
+
+
+class TestActionVerifier(unittest.TestCase):
+    """Test action-aware verification in HealingVerifier."""
+
+    def test_verify_rollout_restart_success(self):
+        verifier = HealingVerifier()
+        res = verifier.verify_rollout_restart(
+            namespace="demo",
+            deployment="api-deployment",
+            initial_risk_score=85,
+            latest_risk_score=20,
+            latest_risk_level="LOW",
+            deployment_ready=True,
+        )
+        self.assertTrue(res.recovered)
+        self.assertEqual(res.status, "SUCCEEDED")
+
+    def test_verify_rollout_restart_failure(self):
+        verifier = HealingVerifier()
+        res = verifier.verify_rollout_restart(
+            namespace="demo",
+            deployment="api-deployment",
+            initial_risk_score=85,
+            latest_risk_score=80,
+            latest_risk_level="HIGH",
+            deployment_ready=False,
+        )
+        self.assertFalse(res.recovered)
+        self.assertEqual(res.status, "FAILED")
+
+    def test_verify_pod_eviction_success(self):
+        verifier = HealingVerifier()
+        res = verifier.verify_pod_eviction(
+            namespace="demo",
+            pod="worker-1",
+            initial_risk_score=85,
+            latest_risk_score=15,
+            latest_risk_level="LOW",
+            pod_running_and_ready=True,
+        )
+        self.assertTrue(res.recovered)
+        self.assertEqual(res.status, "SUCCEEDED")
+
+
 if __name__ == "__main__":
     unittest.main()
+

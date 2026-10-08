@@ -234,27 +234,36 @@ helm template kubeguard helm/kubeguard --namespace kubeguard
 
 ---
 
-## Auto-Healing Engine (Phase 20)
+## Multi-Action Auto-Healing Engine (Phase 22)
 
-KubeGuard AI extends Kubernetes observability from `Predict -> Detect -> Alert` into closed-loop auto-remediation: `Predict -> Decide -> Heal -> Verify -> Record`.
+KubeGuard AI extends Kubernetes observability from `Predict -> Detect -> Alert` into closed-loop auto-remediation: `Predict -> Decide -> Action Selection -> Safety Validation -> Action Execution -> Verification -> Record`.
 
-### Principles & Safety Controls
+### Supported Remediation Actions
+1. **`RESTART_POD`**: Safely deletes a degraded pod via official Kubernetes `CoreV1Api`. Controlled workload replacement pod is created automatically by controller.
+2. **`ROLLOUT_RESTART`**: Triggers a Kubernetes-native Deployment rollout restart via `AppsV1Api` patch (pod template annotation `kubeguard.io/restartedAt = timestamp`). Creates a new ReplicaSet cleanly without shell commands.
+3. **`POD_EVICT`**: Submits a pod eviction request via official Kubernetes Eviction API (`CoreV1Api.create_namespaced_pod_eviction`). Fully respects Kubernetes **PodDisruptionBudgets (PDB)** and fails/blocks safely if eviction would violate PDB constraints.
+
+> [!WARNING]
+> `POD_EVICT` is more disruptive than a normal pod restart and is protected by Kubernetes PodDisruptionBudgets. It must be explicitly permitted in `allowedActions`.
+
+### Action Selection & Safety Controls
+- **ML / Policy Separation**: ML model detects risk and anomaly scores; explicit `HealingPolicy` and `ActionSelector` determine appropriate remediation action.
+- **Least-Disruptive Priority**: Prefers least disruptive valid action (`RESTART_POD` -> `ROLLOUT_RESTART` -> `POD_EVICT`) based on incident context and explicit allowlists.
 - **Disabled by Default**: `healing.enabled = false` (Must be explicitly enabled by cluster operators).
 - **Dry-Run Mode First**: `healing.dryRun = true` logs remediation recommendations without modifying cluster resources.
-- **Controlled Action Scope**: Phase 20 supports safe `RESTART_POD` (recreation via Kubernetes API). No arbitrary kubectl, scaling, or node operations.
 - **HIGH Risk Requirement**: Remediations are strictly restricted to `HIGH` risk incidents (`score >= 60`).
 - **Cooldown & Action Limits**: Enforces configurable cooldown (default: `300s`) and hourly action limits (default: `3/hour`).
-- **Namespace Exclusion**: Default excluded namespaces include `kube-system`, `monitoring`, and `kubeguard`.
-- **Narrow RBAC**: Requires minimal Pod read/delete permissions (`get`, `list`, `watch`, `delete`). Never uses `cluster-admin`.
+- **Namespace & Workload Exclusion**: Default excluded namespaces include `kube-system`, `monitoring`, and `kubeguard`.
+- **Narrow RBAC**: Requires minimal Pod delete, Deployment patch, and Pod eviction permissions. Never uses `cluster-admin`.
 
 ### CLI Commands for Auto-Healing
-Inspect auto-healing status and history using the KubeGuard CLI:
+Inspect auto-healing status and execution history using the KubeGuard CLI:
 
 ```bash
-# View healing status and safety configurations
+# View healing status, allowed actions, and safety configurations
 kubeguard healing status
 
-# View recent healing attempt history and verification outcomes
+# View recent healing attempt history across all actions and targets
 kubeguard healing history
 ```
 
@@ -266,14 +275,14 @@ healing:
   dryRun: true
 ```
 
-To activate live Auto-Healing:
+To activate live Auto-Healing with multi-action remediation:
 ```yaml
 healing:
   enabled: true
   dryRun: false
   cooldownSeconds: 300
   maxActionsPerHour: 3
-  allowedActions: "restart"
+  allowedActions: "restart,rollout_restart,pod_evict"
   excludedNamespaces: "kube-system,monitoring,kubeguard"
 ```
 

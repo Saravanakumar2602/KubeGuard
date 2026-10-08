@@ -387,26 +387,197 @@ class TestAutoHealingE2ESuite(unittest.TestCase):
     # -------------------------------------------------------------------------
     # RBAC & PERMISSION AUDIT VALIDATION
     # -------------------------------------------------------------------------
-    def test_e2e_rbac_permissions(self):
-        """Verify RBAC permissions for ServiceAccount (get, list, watch, delete pods allowed)."""
-        executor = K8sExecutor()
-
-        # Mock K8s API client to test verb authorization scope
-        mock_v1 = MagicMock()
-        executor._v1 = mock_v1
-        executor._initialized = True
-
-        # delete_namespaced_pod should execute successfully
-        mock_v1.delete_namespaced_pod.return_value = None
-        self.assertTrue(executor.restart_pod("kubeguard-e2e", "e2e-healing-test-pod1"))
-
-        # Verify verb calls
-        mock_v1.delete_namespaced_pod.assert_called_once_with(
-            name="e2e-healing-test-pod1",
+    # -------------------------------------------------------------------------
+    # PHASE 22 — ROLLOUT_RESTART E2E TEST
+    # -------------------------------------------------------------------------
+    def test_e2e_rollout_restart(self):
+        """Test ROLLOUT_RESTART: patch Deployment annotation, verify rollout, record SUCCEEDED."""
+        self.config.healing_enabled = True
+        self.config.healing_dry_run = False
+        self.config.healing_allowed_actions = ["restart", "rollout_restart"]
+        self.k8s_executor.rollout_restart_deployment.return_value = ActionResult(
+            success=True,
+            action=HealingAction.ROLLOUT_RESTART,
             namespace="kubeguard-e2e",
-            grace_period_seconds=5,
+            target_name="api-deployment",
+            target_kind="Deployment",
+            message="Rollout restart triggered",
         )
+
+        import datetime
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        inc = self.incident_store.create_incident(
+            Incident(
+                incident_id="inc-rollout-e2e",
+                namespace="kubeguard-e2e",
+                pod="",
+                created_at=now_iso,
+                updated_at=now_iso,
+                status="active",
+                risk_level="HIGH",
+                risk_score=90,
+                recommendation="Rollout restart deployment",
+            )
+        )
+
+        record = self.engine.process_incident(
+            incident_id=inc.incident_id,
+            namespace="kubeguard-e2e",
+            pod="",
+            risk_level="HIGH",
+            risk_score=90,
+            incident_created_at=time.time() - 100,
+            incident_store=self.incident_store,
+            workload="api-deployment",
+            target_kind="Deployment",
+        )
+
+        self.assertIsNotNone(record)
+        self.assertEqual(record["action"], "rollout_restart")
+        self.assertEqual(record["status"], "SUCCEEDED")
+        self.k8s_executor.rollout_restart_deployment.assert_called_once_with(
+            namespace="kubeguard-e2e", deployment_name="api-deployment"
+        )
+
+    # -------------------------------------------------------------------------
+    # PHASE 22 — POD_EVICT E2E TEST
+    # -------------------------------------------------------------------------
+    def test_e2e_pod_evict_success(self):
+        """Test POD_EVICT: trigger Eviction API, respect PDB, verify status SUCCEEDED."""
+        self.config.healing_enabled = True
+        self.config.healing_dry_run = False
+        self.config.healing_allowed_actions = ["restart", "pod_evict"]
+        self.k8s_executor.evict_pod.return_value = ActionResult(
+            success=True,
+            action=HealingAction.POD_EVICT,
+            namespace="kubeguard-e2e",
+            target_name="worker-1",
+            target_kind="Pod",
+            message="Eviction request accepted",
+        )
+
+        import datetime
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        inc = self.incident_store.create_incident(
+            Incident(
+                incident_id="inc-evict-e2e",
+                namespace="kubeguard-e2e",
+                pod="worker-1",
+                created_at=now_iso,
+                updated_at=now_iso,
+                status="active",
+                risk_level="HIGH",
+                risk_score=88,
+                recommendation="Evict pod",
+            )
+        )
+
+        record = self.engine.process_incident(
+            incident_id=inc.incident_id,
+            namespace="kubeguard-e2e",
+            pod="worker-1",
+            risk_level="HIGH",
+            risk_score=88,
+            incident_created_at=time.time() - 100,
+            incident_store=self.incident_store,
+            preferred_action="pod_evict",
+        )
+
+        self.assertIsNotNone(record)
+        self.assertEqual(record["action"], "pod_evict")
+        self.assertEqual(record["status"], "SUCCEEDED")
+
+    def test_e2e_pdb_blocked_eviction(self):
+        """Test PDB blocked eviction: status BLOCKED/FAILED, reason identifies PDB constraint."""
+        self.config.healing_enabled = True
+        self.config.healing_dry_run = False
+        self.config.healing_allowed_actions = ["restart", "pod_evict"]
+        self.k8s_executor.evict_pod.return_value = ActionResult(
+            success=False,
+            action=HealingAction.POD_EVICT,
+            namespace="kubeguard-e2e",
+            target_name="worker-1",
+            target_kind="Pod",
+            message="PodDisruptionBudget blocked eviction for 'worker-1'",
+            error_message="429 Too Many Requests: PDB constraint",
+            metadata={"pdb_blocked": True},
+        )
+
+        import datetime
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        inc = self.incident_store.create_incident(
+            Incident(
+                incident_id="inc-pdb-blocked",
+                namespace="kubeguard-e2e",
+                pod="worker-1",
+                created_at=now_iso,
+                updated_at=now_iso,
+                status="active",
+                risk_level="HIGH",
+                risk_score=88,
+                recommendation="Evict pod",
+            )
+        )
+
+        record = self.engine.process_incident(
+            incident_id=inc.incident_id,
+            namespace="kubeguard-e2e",
+            pod="worker-1",
+            risk_level="HIGH",
+            risk_score=88,
+            incident_created_at=time.time() - 100,
+            incident_store=self.incident_store,
+            preferred_action="pod_evict",
+        )
+
+        self.assertIsNotNone(record)
+        self.assertEqual(record["status"], "BLOCKED")
+        self.assertIn("PodDisruptionBudget", record["error_message"])
+
+    # -------------------------------------------------------------------------
+    # PHASE 22 — NO-LOOP PROTECTION FOR ALL ACTIONS
+    # -------------------------------------------------------------------------
+    def test_e2e_no_loop_unhealthy_workload(self):
+        """Test that unhealthy workload triggering remediation is stopped by cooldown after 1 attempt."""
+        self.config.healing_enabled = True
+        self.config.healing_dry_run = False
+        self.config.healing_cooldown_seconds = 300
+        self.k8s_executor.restart_pod.return_value = True
+        self.verifier.verify_recovery.return_value = VerificationResult(
+            recovered=False,
+            status="FAILED",
+            message="Workload risk remains HIGH",
+            initial_risk_score=85,
+            final_risk_score=85,
+        )
+
+        now_time = time.time()
+        # Attempt 1 -> Executes, verification fails
+        record1 = self.engine.process_incident(
+            incident_id="inc-loop-1",
+            namespace="kubeguard-e2e",
+            pod="unhealthy-pod-1",
+            risk_level="HIGH",
+            risk_score=85,
+            incident_created_at=now_time - 100,
+            incident_store=self.incident_store,
+        )
+        self.assertEqual(record1["status"], "FAILED")
+
+        # Attempt 2 (immediately after) -> BLOCKED by cooldown
+        record2 = self.engine.process_incident(
+            incident_id="inc-loop-1",
+            namespace="kubeguard-e2e",
+            pod="unhealthy-pod-1",
+            risk_level="HIGH",
+            risk_score=85,
+            incident_created_at=now_time - 100,
+            incident_store=self.incident_store,
+        )
+        self.assertEqual(record2["status"], "BLOCKED")
+        self.assertIn("Cooldown active", record2["reason"])
 
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -54,6 +54,7 @@ class KubeGuardConfig:
         default_factory=lambda: ["kube-system", "monitoring", "kubeguard"]
     )
     healing_excluded_workloads: List[str] = field(default_factory=list)
+    healing_pod_evict_respect_pdb: bool = True
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
