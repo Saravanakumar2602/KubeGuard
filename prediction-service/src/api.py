@@ -4,7 +4,8 @@ import time
 import uuid
 import logging
 import threading
-from typing import List, Dict
+from typing import List, Dict, Any, Optional
+
 
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Path, Response, Query
@@ -49,11 +50,16 @@ from healing.engine import HealingEngine
 from fleet.cluster_registry import ClusterRegistry
 from fleet.synchronization import FleetSyncEngine
 from fleet.authorization import FleetAuthorizer
+from fleet.audit import GovernanceAuditLogger
+from fleet.model_distribution import ModelRolloutManager, ModelRolloutStrategy, ModelRolloutStatus, ClusterModelStatus
+from fleet.policy_governance import PolicyGovernanceManager, PolicyStatus, ClusterPolicyStatus
+from fleet.reconciliation import FleetReconciler
 from fleet.protocol import (
     ClusterRegistrationRequest,
     HeartbeatPayload,
     SyncBatchPayload,
 )
+
 
 # Global config & logging setup
 config = KubeGuardConfig.from_env()
@@ -143,8 +149,17 @@ class PredictionOrchestrator:
         )
         self.fleet_sync = FleetSyncEngine(backend=self.backend)
         self.fleet_authorizer = FleetAuthorizer(global_fleet_token=self.config.fleet_auth_token)
+        self.audit_logger = GovernanceAuditLogger(backend=self.backend)
+        self.model_rollout_manager = ModelRolloutManager(backend=self.backend, audit_logger=self.audit_logger)
+        self.policy_governance_manager = PolicyGovernanceManager(backend=self.backend, audit_logger=self.audit_logger)
+        self.fleet_reconciler = FleetReconciler(
+            backend=self.backend,
+            model_manager=self.model_rollout_manager,
+            policy_manager=self.policy_governance_manager,
+        )
 
         # Training threshold & retraining configs
+
         self.min_training_samples = self.config.min_training_samples
         self.model_retrain_interval_seconds = self.config.model_retrain_interval_seconds
         self.last_retrain_time = 0.0
@@ -908,17 +923,278 @@ def get_fleet_metrics():
     }
 
 
-@app.get("/fleet/models", summary="Read-only fleet model compatibility rollout status", dependencies=[Depends(verify_fleet_auth)])
+@app.get("/fleet/models", summary="Fleet model distribution status overview", dependencies=[Depends(verify_fleet_auth)])
 def get_fleet_models():
-    """Retrieve read-only model compatibility rollout status across the fleet."""
+    """Retrieve model compatibility and rollout status across the fleet."""
     active_rec = orchestrator.model_store.registry.get_active_model()
+    cluster_states = orchestrator.model_rollout_manager.get_cluster_states()
     return {
         "active_model_version": active_rec.model_version if active_rec else None,
         "feature_schema_version": "1.0.0",
-        "mode": "OBSERVATION_ONLY",
-        "cluster_distribution": [
-            {"cluster_id": c.cluster_id, "active_version": active_rec.model_version if active_rec else 1, "status": c.status}
+        "rollout_count": len(orchestrator.model_rollout_manager.list_rollouts()),
+        "cluster_distribution": cluster_states if cluster_states else [
+            {"cluster_id": c.cluster_id, "desired_model_version": active_rec.model_version if active_rec else 1, "actual_model_version": active_rec.model_version if active_rec else 1, "status": "ACTIVE"}
             for c in orchestrator.fleet_registry.list_clusters()
         ],
     }
+
+
+# -------------------------------------------------------------
+# Phase 29 Fleet ML Model Distribution & Governance Schemas
+# -------------------------------------------------------------
+class CreateRolloutRequest(BaseModel):
+    model_version: int = Field(..., description="Target model version to distribute")
+    strategy: str = Field(default="ALL_CLUSTERS", description="Strategy: SINGLE_CLUSTER, CANARY, PROGRESSIVE, ALL_CLUSTERS")
+    target_clusters: List[str] = Field(default_factory=list, description="Target cluster IDs")
+    rollout_percentage: int = Field(default=100, ge=1, le=100)
+    auto_approve: bool = Field(default=False)
+    actor: str = Field(default="admin")
+
+
+class RollbackModelRequest(BaseModel):
+    cluster_id: str = Field(..., description="Target cluster ID to rollback")
+    target_version: int = Field(..., description="Target model version to restore")
+    actor: str = Field(default="admin")
+
+
+class CreatePolicyRequest(BaseModel):
+    policy_id: str = Field(..., description="Policy identifier, e.g., 'fleet-healing-policy'")
+    policy: Dict[str, Any] = Field(..., description="Declarative policy JSON object")
+    actor: str = Field(default="admin")
+
+
+class DiffPolicyRequest(BaseModel):
+    version1: int = Field(..., description="Base policy version")
+    version2: int = Field(..., description="Target policy version")
+
+
+class CreatePolicyRolloutRequest(BaseModel):
+    version: int = Field(..., description="Policy version to deploy")
+    strategy: str = Field(default="ALL_CLUSTERS", description="Strategy: SINGLE_CLUSTER, CANARY, ALL_CLUSTERS")
+    target_clusters: List[str] = Field(default_factory=list, description="Target cluster IDs")
+    auto_approve: bool = Field(default=False)
+    actor: str = Field(default="admin")
+
+
+class RollbackPolicyRequest(BaseModel):
+    policy_id: str = Field(..., description="Policy identifier")
+    cluster_id: str = Field(..., description="Target cluster ID")
+    target_version: int = Field(..., description="Target policy version to restore")
+    actor: str = Field(default="admin")
+
+
+# -------------------------------------------------------------
+# Model Distribution Endpoints
+# -------------------------------------------------------------
+@app.get("/fleet/rollouts", summary="List fleet model rollouts", dependencies=[Depends(verify_fleet_auth)])
+def list_fleet_rollouts():
+    """Retrieve list of model rollouts across the fleet."""
+    return orchestrator.model_rollout_manager.list_rollouts()
+
+
+@app.post("/fleet/rollouts", summary="Create a new fleet model rollout", dependencies=[Depends(verify_fleet_auth)])
+def create_fleet_rollout(req: CreateRolloutRequest):
+    """Create a new model distribution rollout across target clusters."""
+    try:
+        target_clusters = req.target_clusters
+        if not target_clusters:
+            registered = orchestrator.fleet_registry.list_clusters()
+            target_clusters = [c.cluster_id for c in registered] if registered else ["default-cluster"]
+
+        return orchestrator.model_rollout_manager.create_rollout(
+            model_version=req.model_version,
+            strategy=req.strategy,
+            target_clusters=target_clusters,
+            created_by=req.actor,
+            rollout_percentage=req.rollout_percentage,
+            auto_approve=req.auto_approve,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/fleet/rollouts/{rollout_id:path}", summary="Get fleet model rollout details", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_rollout(rollout_id: str):
+    """Retrieve details for a specific model rollout."""
+    res = orchestrator.model_rollout_manager.get_rollout(rollout_id)
+    if not res:
+        raise HTTPException(status_code=404, detail=f"Rollout '{rollout_id}' not found.")
+    return res
+
+
+@app.post("/fleet/rollouts/{rollout_id:path}/approve", summary="Approve a model rollout", dependencies=[Depends(verify_fleet_auth)])
+def approve_fleet_rollout(rollout_id: str, actor: str = "admin"):
+    """Approve a model rollout for propagation."""
+    try:
+        return orchestrator.model_rollout_manager.approve_rollout(rollout_id=rollout_id, actor=actor)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/rollouts/{rollout_id:path}/pause", summary="Pause an ongoing model rollout", dependencies=[Depends(verify_fleet_auth)])
+def pause_fleet_rollout(rollout_id: str, actor: str = "admin"):
+    """Pause an active model rollout."""
+    try:
+        return orchestrator.model_rollout_manager.pause_rollout(rollout_id=rollout_id, actor=actor)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/rollouts/{rollout_id:path}/resume", summary="Resume a paused model rollout", dependencies=[Depends(verify_fleet_auth)])
+def resume_fleet_rollout(rollout_id: str, actor: str = "admin"):
+    """Resume a paused model rollout."""
+    try:
+        return orchestrator.model_rollout_manager.resume_rollout(rollout_id=rollout_id, actor=actor)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/rollouts/{rollout_id:path}/cancel", summary="Cancel a model rollout", dependencies=[Depends(verify_fleet_auth)])
+def cancel_fleet_rollout(rollout_id: str, actor: str = "admin"):
+    """Cancel a model rollout."""
+    try:
+        return orchestrator.model_rollout_manager.cancel_rollout(rollout_id=rollout_id, actor=actor)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/models/rollback", summary="Rollback cluster model version", dependencies=[Depends(verify_fleet_auth)])
+def rollback_fleet_model(req: RollbackModelRequest):
+    """Rollback model version for a target cluster safely."""
+    try:
+        return orchestrator.model_rollout_manager.rollback_model(
+            cluster_id=req.cluster_id,
+            target_version=req.target_version,
+            actor=req.actor,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/fleet/models/cluster-states", summary="Get per-cluster model rollout states", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_model_cluster_states(rollout_id: str | None = None, cluster_id: str | None = None):
+    """Retrieve per-cluster model rollout states."""
+    return orchestrator.model_rollout_manager.get_cluster_states(rollout_id=rollout_id, cluster_id=cluster_id)
+
+
+# -------------------------------------------------------------
+# Declarative Policy Governance Endpoints
+# -------------------------------------------------------------
+@app.get("/fleet/policies", summary="List fleet policies", dependencies=[Depends(verify_fleet_auth)])
+def list_fleet_policies(policy_id: str | None = None):
+    """Retrieve list of registered fleet policies."""
+    return orchestrator.policy_governance_manager.list_policies(policy_id=policy_id)
+
+
+@app.get("/fleet/policies/{policy_id:path}/versions", summary="Get policy versions", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_policy_versions(policy_id: str):
+    """Retrieve version history for a specific policy_id."""
+    res = orchestrator.policy_governance_manager.list_policies(policy_id=policy_id)
+    if not res:
+        raise HTTPException(status_code=404, detail=f"Policy '{policy_id}' not found.")
+    return res
+
+
+@app.post("/fleet/policies", summary="Create a new policy version", dependencies=[Depends(verify_fleet_auth)])
+def create_fleet_policy(req: CreatePolicyRequest):
+    """Validate and store a new declarative policy version."""
+    try:
+        return orchestrator.policy_governance_manager.create_policy(
+            policy_id=req.policy_id,
+            policy_dict=req.policy,
+            created_by=req.actor,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/policies/{policy_id:path}/validate", summary="Validate policy schema and safety constraints", dependencies=[Depends(verify_fleet_auth)])
+def validate_fleet_policy(policy_id: str, payload: Dict[str, Any]):
+    """Validate policy schema, field types, bounds, and safety constraints."""
+    is_valid, reason = orchestrator.policy_governance_manager.validate_policy_schema(payload)
+    if not is_valid:
+        return {"status": "REJECTED", "valid": False, "reason": reason}
+    return {"status": "VALIDATED", "valid": True, "reason": "Policy schema and safety constraints passed validation"}
+
+
+@app.post("/fleet/policies/{policy_id:path}/diff", summary="Diff two policy versions", dependencies=[Depends(verify_fleet_auth)])
+def diff_fleet_policy(policy_id: str, req: DiffPolicyRequest):
+    """Produce a dictionary diff between two policy versions."""
+    try:
+        return orchestrator.policy_governance_manager.diff_policy(
+            policy_id=policy_id,
+            version1=req.version1,
+            version2=req.version2,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/policies/{policy_id:path}/rollouts", summary="Create policy rollout", dependencies=[Depends(verify_fleet_auth)])
+def create_fleet_policy_rollout(policy_id: str, req: CreatePolicyRolloutRequest):
+    """Create a rollout for a policy version across target clusters."""
+    try:
+        target_clusters = req.target_clusters
+        if not target_clusters:
+            registered = orchestrator.fleet_registry.list_clusters()
+            target_clusters = [c.cluster_id for c in registered] if registered else ["default-cluster"]
+
+        return orchestrator.policy_governance_manager.create_policy_rollout(
+            policy_id=policy_id,
+            version=req.version,
+            strategy=req.strategy,
+            target_clusters=target_clusters,
+            created_by=req.actor,
+            auto_approve=req.auto_approve,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/policies/rollouts/{rollout_id:path}/approve", summary="Approve policy rollout", dependencies=[Depends(verify_fleet_auth)])
+def approve_fleet_policy_rollout(rollout_id: str, actor: str = "admin"):
+    """Approve policy rollout for activation."""
+    try:
+        return orchestrator.policy_governance_manager.approve_policy_rollout(rollout_id=rollout_id, actor=actor)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/fleet/policies/rollback", summary="Rollback cluster policy version", dependencies=[Depends(verify_fleet_auth)])
+def rollback_fleet_policy(req: RollbackPolicyRequest):
+    """Rollback policy version for a target cluster."""
+    try:
+        return orchestrator.policy_governance_manager.rollback_policy(
+            policy_id=req.policy_id,
+            cluster_id=req.cluster_id,
+            target_version=req.target_version,
+            actor=req.actor,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/fleet/policies/cluster-states", summary="Get per-cluster policy states", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_policy_cluster_states(rollout_id: str | None = None, cluster_id: str | None = None):
+    """Retrieve per-cluster policy rollout states."""
+    return orchestrator.policy_governance_manager.get_cluster_policy_states(rollout_id=rollout_id, cluster_id=cluster_id)
+
+
+@app.post("/fleet/reconcile", summary="Trigger explicit fleet state reconciliation sweep", dependencies=[Depends(verify_fleet_auth)])
+def trigger_fleet_reconciliation():
+    """Trigger explicit desired vs actual state reconciliation sweep."""
+    return orchestrator.fleet_reconciler.reconcile_fleet_state(
+        offline_timeout_seconds=orchestrator.config.fleet_offline_timeout_seconds
+    )
+
+
+@app.get("/fleet/audit", summary="Get fleet governance audit trail", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_audit_logs(entity_type: str | None = None, entity_id: str | None = None, limit: int = 50):
+    """Retrieve audit trail logs for model distribution and policy governance actions."""
+    return orchestrator.audit_logger.get_audit_trail(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        limit=min(max(limit, 1), 200),
+    )
+
 

@@ -143,4 +143,11 @@ fleet:
   token: ""
   existingSecret: ""
   secretKey: "fleet-token"
+  modelDistribution:
+    enabled: false
+  policyGovernance:
+    enabled: false
+  rollout:
+    autoPromotion: false
+
 

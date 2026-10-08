@@ -93,6 +93,10 @@ class KubeGuardConfig:
     fleet_retry_initial_delay_seconds: float = 1.0
     fleet_retry_max_delay_seconds: float = 60.0
     fleet_auth_token: str = ""
+    fleet_model_distribution_enabled: bool = False
+    fleet_policy_governance_enabled: bool = False
+    fleet_rollout_auto_promotion: bool = False
+
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -282,6 +286,15 @@ class KubeGuardConfig:
         fleet_retry_max = float(os.environ.get("FLEET_RETRY_MAX_DELAY_SECONDS", "60.0"))
         fleet_auth_token = os.environ.get("FLEET_AUTH_TOKEN", "").strip()
 
+        raw_fleet_md = os.environ.get("FLEET_MODEL_DISTRIBUTION_ENABLED", "false").strip().lower()
+        fleet_model_distribution_enabled = raw_fleet_md in {"true", "1", "yes"}
+
+        raw_fleet_pg = os.environ.get("FLEET_POLICY_GOVERNANCE_ENABLED", "false").strip().lower()
+        fleet_policy_governance_enabled = raw_fleet_pg in {"true", "1", "yes"}
+
+        raw_fleet_ap = os.environ.get("FLEET_ROLLOUT_AUTO_PROMOTION", "false").strip().lower()
+        fleet_rollout_auto_promotion = raw_fleet_ap in {"true", "1", "yes"}
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -348,7 +361,11 @@ class KubeGuardConfig:
             fleet_retry_initial_delay_seconds=fleet_retry_initial,
             fleet_retry_max_delay_seconds=fleet_retry_max,
             fleet_auth_token=fleet_auth_token,
+            fleet_model_distribution_enabled=fleet_model_distribution_enabled,
+            fleet_policy_governance_enabled=fleet_policy_governance_enabled,
+            fleet_rollout_auto_promotion=fleet_rollout_auto_promotion,
         )
+
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:
         """Log a safe, non-sensitive summary of application configuration."""

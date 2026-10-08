@@ -305,6 +305,55 @@ kubeguard_fleet_heartbeat_age_seconds = Gauge(
     ["cluster_id"]
 )
 
+# Phase 29 Fleet ML Governance & Policy Distribution Metrics
+kubeguard_fleet_model_distributions_total = Counter(
+    "kubeguard_fleet_model_distributions_total",
+    "Total fleet model artifact distribution attempts"
+)
+kubeguard_fleet_model_distribution_failures_total = Counter(
+    "kubeguard_fleet_model_distribution_failures_total",
+    "Total fleet model artifact distribution failures"
+)
+kubeguard_fleet_model_validation_total = Counter(
+    "kubeguard_fleet_model_validation_total",
+    "Total model validation checks executed on agents",
+    ["result"]
+)
+kubeguard_fleet_model_rollouts_total = Counter(
+    "kubeguard_fleet_model_rollouts_total",
+    "Total fleet model rollouts created or transitioned",
+    ["strategy", "status"]
+)
+kubeguard_fleet_model_rollbacks_total = Counter(
+    "kubeguard_fleet_model_rollbacks_total",
+    "Total model rollbacks executed in fleet"
+)
+
+kubeguard_fleet_policy_distributions_total = Counter(
+    "kubeguard_fleet_policy_distributions_total",
+    "Total fleet policy distribution attempts"
+)
+kubeguard_fleet_policy_validation_failures_total = Counter(
+    "kubeguard_fleet_policy_validation_failures_total",
+    "Total fleet policy schema/safety validation failures"
+)
+kubeguard_fleet_policy_rollouts_total = Counter(
+    "kubeguard_fleet_policy_rollouts_total",
+    "Total fleet policy rollouts created or transitioned",
+    ["strategy", "status"]
+)
+kubeguard_fleet_policy_rollbacks_total = Counter(
+    "kubeguard_fleet_policy_rollbacks_total",
+    "Total policy rollbacks executed in fleet"
+)
+
+kubeguard_fleet_drift_total = Counter(
+    "kubeguard_fleet_drift_total",
+    "Total state drift events detected across model or policy states",
+    ["type"]
+)
+
+
 
 
 def set_model_info_metric(source: str, version: int) -> None:
