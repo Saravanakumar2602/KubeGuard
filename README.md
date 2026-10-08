@@ -14,6 +14,8 @@
 
 Key Features:
 - **Unsupervised Anomaly Detection**: Isolation Forest model detects CPU spikes, memory leaks, and restart anomalies.
+- **Production ML Governance & Canary Deployments**: Candidate model lifecycle (`CANDIDATE`, `VALIDATED`, `CANARY`, `ACTIVE`, `SUPERSEDED`), shadow canary evaluation isolation, unsupervised distribution stability metrics (`ModelEvaluator`), promotion lock & cooldown, manual approval (`POST /model/{version}/approve`), cluster-wide rollback, and automated model retention purging (`keep_versions=5`).
+- **Automated Retraining Lifecycle**: Scheduled retraining with distributed locks (`model_training_lock`), background safety isolation, and non-blocking candidate validation (`ml_auto_promotion = false` by default).
 - **Rule Engine**: Combines ML scores with operational heuristics to calculate `LOW`, `MEDIUM`, or `HIGH` risk levels.
 - **Incident Correlation**: Correlates ML signals, metric trends, and Prometheus Alertmanager alerts into incident timelines.
 - **Self-Observability & Prometheus Integration**: Exposes internal operational telemetry (`kubeguard_*` metrics) and provides Grafana dashboards.

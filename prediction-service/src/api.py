@@ -1,17 +1,19 @@
 import os
 import sys
 import time
+import uuid
 import logging
 import threading
 from typing import List, Dict
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Path, Response
+from fastapi import FastAPI, HTTPException, Path, Response, Query
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from config import KubeGuardConfig
 from logging_config import setup_logging
+from model_evaluator import ModelEvaluator
 
 # Resolve paths to import from collector-service, feature-service, and prediction-service
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -126,12 +128,11 @@ class PredictionOrchestrator:
             retention_days=self.config.incident_retention_days,
         )
         self.healing_engine = HealingEngine(self.config)
+        self.evaluator = ModelEvaluator()
 
         # Training threshold & retraining configs
         self.min_training_samples = self.config.min_training_samples
         self.model_retrain_interval_seconds = self.config.model_retrain_interval_seconds
-        self.last_retrain_time = 0.0
-
         self.last_retrain_time = 0.0
 
     def sync_active_model(self) -> bool:
@@ -195,12 +196,15 @@ class PredictionOrchestrator:
         )
         return self._train_bootstrap_model()
 
-    def train_historical_model(self) -> bool:
-        """Train Isolation Forest model on stored historical feature vectors."""
+    def train_historical_model(self, triggered_by: str = "worker") -> bool:
+        """Train Isolation Forest candidate model on stored historical feature vectors."""
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
         try:
             features = self.feature_store.get_features()
             if not features:
                 logger.warning("No historical features available to train model.")
+                self.model_store.registry.create_training_run(run_id, triggered_by, sample_count=0)
+                self.model_store.registry.update_training_run(run_id, status="FAILED", failure_reason="No historical features available")
                 return False
 
             X = []
@@ -213,24 +217,72 @@ class PredictionOrchestrator:
 
             if len(X) < 1:
                 logger.warning("No valid feature vectors extracted for historical model fitting.")
+                self.model_store.registry.create_training_run(run_id, triggered_by, sample_count=0)
+                self.model_store.registry.update_training_run(run_id, status="FAILED", failure_reason="No valid feature vectors")
                 return False
+
+            self.model_store.registry.create_training_run(run_id, triggered_by, sample_count=len(X))
 
             existing_meta = self.model_store.get_metadata()
             next_version = (existing_meta.get("model_version", 0) + 1) if existing_meta else 1
 
-            self.detector.fit_vectors(X, source="historical", version=next_version)
+            # Fit candidate model
+            from sklearn.ensemble import IsolationForest
+            cand_clf = IsolationForest(contamination=0.1, random_state=42)
+            cand_clf.fit(X)
+
+            target_status = "CANDIDATE"
+
             self.model_store.save_model(
-                self.detector.model,
+                cand_clf,
                 training_sample_count=len(X),
                 model_source="historical",
                 model_version=next_version,
+                status=target_status,
+            )
+
+            # Evaluate candidate against current active model baseline
+            active_rec = self.model_store.registry.get_active_model()
+            baseline_clf = self.detector.model if (self.detector.is_fitted and active_rec) else None
+            baseline_ver = active_rec.model_version if active_rec else None
+
+            eval_rec = self.evaluator.evaluate_candidate(
+                candidate_model=cand_clf,
+                candidate_version=next_version,
+                feature_vectors=X,
+                baseline_model=baseline_clf,
+                baseline_version=baseline_ver,
+            )
+            self.model_store.registry.record_evaluation(eval_rec.to_dict())
+
+            self.model_store.registry.update_training_run(
+                run_id,
+                status="COMPLETED",
+                model_version=next_version,
+                sample_count=len(X),
             )
             self.last_retrain_time = time.time()
-            logger.info(f"Successfully trained & persisted historical model version {next_version} with {len(X)} samples.")
+
+            if self.config.ml_auto_promotion and eval_rec.result == "PASS":
+                self.model_store.registry.promote_model(next_version, promoted_by=f"auto-promotion-{triggered_by}")
+                self.sync_active_model()
+                logger.info(f"Auto-promoted candidate model v{next_version} to ACTIVE.")
+            elif not self.detector.is_fitted:
+                # If no active model is loaded yet, promote first model to ACTIVE for baseline bootstrap
+                self.model_store.registry.promote_model(next_version, promoted_by="initial-bootstrap")
+                self.sync_active_model()
+                logger.info(f"Promoted initial candidate model v{next_version} to ACTIVE for baseline bootstrap.")
+            else:
+                logger.info(
+                    f"Successfully trained candidate model version {next_version} with {len(X)} samples. "
+                    f"Evaluation: {eval_rec.result}. Status: CANDIDATE (Awaiting approval/canary)."
+                )
+
             return True
 
         except Exception as e:
             logger.error(f"Error training historical model: {e}")
+            self.model_store.registry.update_training_run(run_id, status="FAILED", failure_reason=str(e))
             return False
 
     def _train_bootstrap_model(self) -> bool:
@@ -355,6 +407,12 @@ class PredictionOrchestrator:
             except Exception as store_err:
                 logger.error(f"Error persisting feature observation to FeatureStore: {store_err}")
 
+            # 5b. Shadow / Canary evaluation if candidate or canary model exists
+            try:
+                self.canary_evaluate_sample(pod_features)
+            except Exception as canary_err:
+                logger.debug(f"Shadow canary evaluation error: {canary_err}")
+
             # 6. Run anomaly detection and rule engine
             anomaly_res = self.detector.predict(pod_features)
             risk_res = self.rule_engine.evaluate(pod_features, anomaly_res)
@@ -376,6 +434,39 @@ class PredictionOrchestrator:
         except Exception as e:
             kubeguard_pod_predictions_total.labels(namespace=namespace, result="failure").inc()
             raise e
+
+    def canary_evaluate_sample(self, observation: PodFeatures) -> None:
+        """Run shadow evaluation of candidate/canary models on live sample.
+
+        STRICTLY ISOLATED: Candidate predictions do NOT influence risk scoring, incidents, or healing.
+        """
+        try:
+            models = self.model_store.registry.list_models(limit=10)
+            cand_record = None
+            for m in models:
+                if m.status in ("CANDIDATE", "CANARY"):
+                    cand_record = m
+                    break
+            if not cand_record:
+                return
+
+            payload_bytes, _ = self.model_store.artifact_store.get_artifact(cand_record.model_version)
+            if not payload_bytes:
+                return
+
+            import io
+            import joblib
+            payload = joblib.load(io.BytesIO(payload_bytes))
+            if isinstance(payload, dict) and "model" in payload:
+                cand_clf = payload["model"]
+                vec = self.detector._extract_feature_vector(observation)
+                pred = cand_clf.predict([vec])[0]
+                logger.debug(
+                    f"Shadow canary evaluation on pod '{observation.pod}': "
+                    f"candidate v{cand_record.model_version} predicted {'ANOMALY' if pred == -1 else 'NORMAL'}"
+                )
+        except Exception as e:
+            logger.debug(f"Error during shadow canary evaluation: {e}")
 
 
 # -------------------------------------------------------------
@@ -586,6 +677,83 @@ def rollback_model_version(target_version: int | None = None):
         raise HTTPException(status_code=400, detail="Rollback failed. No valid target model version found.")
     orchestrator.sync_active_model()
     return {"status": "success", "message": f"Rolled back active model to version v{active_ver}.", "active_version": active_ver}
+
+
+@app.get("/model/runs", summary="List training run history", dependencies=[Depends(verify_api_token)])
+def list_model_runs(limit: int = 20):
+    """Retrieve training run execution history."""
+    runs = orchestrator.model_store.registry.list_training_runs(limit=min(max(limit, 1), 100))
+    return [r.to_dict() for r in runs]
+
+
+@app.get("/model/evaluations", summary="List model evaluation records", dependencies=[Depends(verify_api_token)])
+def list_model_evaluations(version: int | None = None, limit: int = 20):
+    """Retrieve model evaluation records, optionally filtered by model_version."""
+    return orchestrator.model_store.registry.list_evaluations(model_version=version, limit=min(max(limit, 1), 100))
+
+
+@app.get("/model/audit", summary="List model governance audit logs", dependencies=[Depends(verify_api_token)])
+def list_model_audit_logs(limit: int = 50):
+    """Retrieve model governance audit logs."""
+    return orchestrator.model_store.registry.list_audit_logs(limit=min(max(limit, 1), 200))
+
+
+@app.post("/model/{version}/evaluate", summary="Run governance evaluation on candidate model version", dependencies=[Depends(verify_api_token)])
+def evaluate_model_version(version: int):
+    """Evaluate specified candidate model version against active baseline model."""
+    record = orchestrator.model_store.registry.get_model(version)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Model version v{version} not found in registry.")
+
+    payload_bytes, _ = orchestrator.model_store.artifact_store.get_artifact(version)
+    if not payload_bytes:
+        raise HTTPException(status_code=404, detail=f"Model artifact v{version} missing in artifact store.")
+
+    import io
+    import joblib
+    try:
+        payload = joblib.load(io.BytesIO(payload_bytes))
+        cand_clf = payload["model"]
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Corrupted model payload v{version}: {e}")
+
+    features = orchestrator.feature_store.get_features()
+    X = []
+    for f in features:
+        try:
+            vec = orchestrator.detector._extract_feature_vector(f)
+            X.append(vec)
+        except ValueError:
+            continue
+
+    active_rec = orchestrator.model_store.registry.get_active_model()
+    baseline_clf = orchestrator.detector.model if (orchestrator.detector.is_fitted and active_rec) else None
+    baseline_ver = active_rec.model_version if active_rec else None
+
+    eval_rec = orchestrator.evaluator.evaluate_candidate(
+        candidate_model=cand_clf,
+        candidate_version=version,
+        feature_vectors=X,
+        baseline_model=baseline_clf,
+        baseline_version=baseline_ver,
+    )
+    orchestrator.model_store.registry.record_evaluation(eval_rec.to_dict())
+    return eval_rec.to_dict()
+
+
+@app.post("/model/{version}/approve", summary="Approve and promote a candidate model version to ACTIVE", dependencies=[Depends(verify_api_token)])
+def approve_model_version(version: int, operator: str = "admin"):
+    """Approve and promote candidate model version to ACTIVE after governance validation."""
+    record = orchestrator.model_store.registry.get_model(version)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Model version v{version} not found in registry.")
+
+    success = orchestrator.model_store.registry.promote_model(version, promoted_by=f"approve-by-{operator}", bypass_cooldown=True)
+    if not success:
+        raise HTTPException(status_code=400, detail=f"Failed to approve/promote candidate model version v{version}.")
+
+    orchestrator.sync_active_model()
+    return {"status": "success", "message": f"Approved and promoted candidate model version v{version} to ACTIVE.", "active_version": version}
 
 
 

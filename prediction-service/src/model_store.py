@@ -90,6 +90,8 @@ class ModelStore:
         training_sample_count: int,
         model_source: str = "historical",
         model_version: Optional[int] = None,
+        status: str = ModelState.ACTIVE.value,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Atomically serialize model artifact, compute SHA-256 checksum, and register in ModelRegistry.
 
@@ -98,6 +100,7 @@ class ModelStore:
             training_sample_count: Number of observations used to fit the model.
             model_source: Source of training data ('bootstrap' or 'historical').
             model_version: Explicit model generation version number.
+            status: Target ModelState for the model.
 
         Returns:
             The metadata dictionary saved alongside the model artifact.
@@ -114,7 +117,7 @@ class ModelStore:
                     latest = self.registry.list_models(limit=1)
                     version = (latest[0].model_version + 1) if latest else 1
 
-            metadata = {
+            meta = {
                 "model_version": version,
                 "trained_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "trained_at_timestamp": time.time(),
@@ -126,10 +129,12 @@ class ModelStore:
                 "feature_schema_version": CURRENT_FEATURE_SCHEMA_VERSION,
                 "algorithm": "IsolationForest",
             }
+            if metadata:
+                meta.update(metadata)
 
             payload = {
                 "model": model,
-                "metadata": metadata,
+                "metadata": meta,
             }
 
             # Serialize to in-memory bytes
@@ -140,9 +145,9 @@ class ModelStore:
             # Atomic publication in registry & artifact store
             self.registry.register_model(
                 version=version,
-                metadata=metadata,
+                metadata=meta,
                 artifact_bytes=payload_bytes,
-                status=ModelState.ACTIVE.value,
+                status=status,
                 promoted_by="worker",
             )
 
@@ -161,7 +166,7 @@ class ModelStore:
             logger.info(
                 f"Successfully saved and published model v{version} (source={model_source}, samples={training_sample_count})."
             )
-            return metadata
+            return meta
 
     def load_model(self) -> Tuple[Optional[IsolationForest], Optional[Dict[str, Any]]]:
         """Load serialized active model and metadata from registry or disk fallback.

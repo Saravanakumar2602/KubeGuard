@@ -71,6 +71,13 @@ class KubeGuardConfig:
     database_pool_size: int = 5
     database_max_overflow: int = 10
     replica_count: int = 1
+    ml_retraining_enabled: bool = False
+    ml_auto_promotion: bool = False
+    ml_require_evaluation: bool = True
+    ml_require_canary: bool = True
+    ml_canary_duration_seconds: float = 300.0
+    ml_promotion_cooldown_seconds: float = 60.0
+    ml_keep_versions: int = 5
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -225,6 +232,23 @@ class KubeGuardConfig:
         webhook_timeout = float(os.environ.get("WEBHOOK_TIMEOUT_SECONDS", "10.0"))
         webhook_secret = os.environ.get("WEBHOOK_SECRET", "").strip()
 
+        # 15. ML Governance & Retraining config
+        raw_ml_retrain = os.environ.get("ML_RETRAINING_ENABLED", "false").strip().lower()
+        ml_retraining_enabled = raw_ml_retrain in {"true", "1", "yes"}
+
+        raw_ml_autopromote = os.environ.get("ML_AUTO_PROMOTION", "false").strip().lower()
+        ml_auto_promotion = raw_ml_autopromote in {"true", "1", "yes"}
+
+        raw_ml_req_eval = os.environ.get("ML_REQUIRE_EVALUATION", "true").strip().lower()
+        ml_require_evaluation = raw_ml_req_eval not in {"false", "0", "no"}
+
+        raw_ml_req_canary = os.environ.get("ML_REQUIRE_CANARY", "true").strip().lower()
+        ml_require_canary = raw_ml_req_canary not in {"false", "0", "no"}
+
+        ml_canary_duration = float(os.environ.get("ML_CANARY_DURATION_SECONDS", "300"))
+        ml_promotion_cooldown = float(os.environ.get("ML_PROMOTION_COOLDOWN_SECONDS", "60"))
+        ml_keep_versions = int(os.environ.get("ML_KEEP_VERSIONS", "5"))
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -269,6 +293,13 @@ class KubeGuardConfig:
             database_pool_size=database_pool_size,
             database_max_overflow=database_max_overflow,
             replica_count=replica_count,
+            ml_retraining_enabled=ml_retraining_enabled,
+            ml_auto_promotion=ml_auto_promotion,
+            ml_require_evaluation=ml_require_evaluation,
+            ml_require_canary=ml_require_canary,
+            ml_canary_duration_seconds=ml_canary_duration,
+            ml_promotion_cooldown_seconds=ml_promotion_cooldown,
+            ml_keep_versions=ml_keep_versions,
         )
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:

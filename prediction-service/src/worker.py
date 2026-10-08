@@ -181,9 +181,9 @@ class MonitoringWorker:
                     kubeguard_worker_pods_evaluated.set(len(active_pods))
                     kubeguard_monitoring_cycle_duration_seconds.observe(time.time() - cycle_start)
 
-                    # 5. Periodic model retraining check
+                    # 5. Periodic model retraining check (Enabled only if config.ml_retraining_enabled is True)
                     now = time.time()
-                    if (now - last_retrain_check) >= self.orchestrator.model_retrain_interval_seconds:
+                    if self.config.ml_retraining_enabled and (now - last_retrain_check) >= self.orchestrator.model_retrain_interval_seconds:
                         last_retrain_check = now
                         try:
                             sample_count = self.orchestrator.feature_store.count_features()
@@ -198,9 +198,9 @@ class MonitoringWorker:
                                     try:
                                         logger.info(
                                             f"Retraining interval elapsed and {sample_count} samples available. "
-                                            "Retraining historical Isolation Forest model..."
+                                            "Retraining candidate Isolation Forest model..."
                                         )
-                                        self.orchestrator.train_historical_model()
+                                        self.orchestrator.train_historical_model(triggered_by="worker-scheduler")
                                     finally:
                                         if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "release_lock"):
                                             self.orchestrator.backend.release_lock(lock_key, lock_owner)
@@ -217,8 +217,10 @@ class MonitoringWorker:
                             self.orchestrator.incident_store.delete_old_resolved_incidents(
                                 self.config.incident_retention_days
                             )
+                            # Purge old superseded model artifacts
+                            self.orchestrator.model_store.registry.purge_old_models(self.config.ml_keep_versions)
                         except Exception as ret_err:
-                            logger.error(f"Error purging old features/incidents: {ret_err}")
+                            logger.error(f"Error purging old features/incidents/models: {ret_err}")
 
 
                 else:

@@ -212,3 +212,130 @@ def rollback(
 
     except Exception as e:
         print_error(f"Failed to execute model rollback via KubeGuard API: {e}")
+
+
+@model_app.command("runs")
+def list_runs(
+    limit: int = typer.Option(20, "--limit", help="Maximum training run history records to display."),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
+) -> None:
+    """List model training run execution history."""
+    from kubeguard_cli.main import state
+    context = state.context
+    kg_ns = state.namespace
+    rel = state.release
+
+    if not helm.helm_release_exists(rel, kg_ns, context=context):
+        console.print(f"\n[yellow]KubeGuard is not installed in namespace '{kg_ns}'.[/yellow]\n")
+        sys.exit(1)
+
+    headers = {}
+    if state.token:
+        headers["Authorization"] = f"Bearer {state.token}"
+
+    try:
+        from kubeguard_cli.utils.portforward import PortForwardContext
+        with PortForwardContext(target=f"svc/{rel}", remote_port=8000, namespace=kg_ns, context=context, timeout=15) as base_url:
+            resp = requests.get(f"{base_url}/model/runs", params={"limit": limit}, headers=headers, timeout=10)
+            resp.raise_for_status()
+            records = resp.json()
+
+            if as_json:
+                print_json(records)
+                return
+
+            if not records:
+                console.print("\n[dim]No training run history found.[/dim]\n")
+                return
+
+            console.print("\n[bold cyan]KubeGuard Model Training Runs[/bold cyan]")
+            console.print("----------------------------------------", style="dim")
+
+            rows = []
+            for r in records:
+                st = r.get("status", "").upper()
+                st_styled = f"[bold green]{st}[/bold green]" if st == "COMPLETED" else f"[bold red]{st}[/bold red]"
+                ver_str = f"v{r.get('model_version')}" if r.get("model_version") else "N/A"
+                rows.append([
+                    r.get("run_id", "")[:16],
+                    st_styled,
+                    r.get("triggered_by", ""),
+                    str(r.get("sample_count", 0)),
+                    ver_str,
+                ])
+
+            print_table(
+                columns=["RUN ID", "STATUS", "TRIGGERED BY", "SAMPLES", "MODEL VER"],
+                rows=rows,
+                column_styles=["cyan", "white", "yellow", "white", "dim cyan"],
+            )
+            console.print()
+    except Exception as e:
+        print_error(f"Failed to fetch model training runs from KubeGuard API: {e}")
+
+
+@model_app.command("evaluate")
+def evaluate_version(
+    version: int = typer.Argument(..., help="Model version to evaluate against baseline."),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
+) -> None:
+    """Run governance evaluation on a candidate model version."""
+    from kubeguard_cli.main import state
+    context = state.context
+    kg_ns = state.namespace
+    rel = state.release
+
+    if not helm.helm_release_exists(rel, kg_ns, context=context):
+        console.print(f"\n[yellow]KubeGuard is not installed in namespace '{kg_ns}'.[/yellow]\n")
+        sys.exit(1)
+
+    headers = {}
+    if state.token:
+        headers["Authorization"] = f"Bearer {state.token}"
+
+    try:
+        from kubeguard_cli.utils.portforward import PortForwardContext
+        with PortForwardContext(target=f"svc/{rel}", remote_port=8000, namespace=kg_ns, context=context, timeout=15) as base_url:
+            resp = requests.post(f"{base_url}/model/{version}/evaluate", headers=headers, timeout=15)
+            resp.raise_for_status()
+            data = resp.json()
+
+            if as_json:
+                print_json(data)
+                return
+
+            res = data.get("result", "UNKNOWN")
+            res_styled = f"[bold green]{res}[/bold green]" if res == "PASS" else f"[bold red]{res}[/bold red]"
+            console.print(f"\n[bold cyan]Model v{version} Evaluation Result:[/bold cyan] {res_styled}")
+            console.print(f"  Samples: {data.get('sample_count')}, Candidate Anomaly Rate: {data.get('anomaly_rate_candidate')}\n")
+    except Exception as e:
+        print_error(f"Failed to evaluate model v{version} via KubeGuard API: {e}")
+
+
+@model_app.command("approve")
+def approve_version(
+    version: int = typer.Argument(..., help="Candidate model version to approve and promote to ACTIVE."),
+) -> None:
+    """Approve and promote candidate model version to ACTIVE state."""
+    from kubeguard_cli.main import state
+    context = state.context
+    kg_ns = state.namespace
+    rel = state.release
+
+    if not helm.helm_release_exists(rel, kg_ns, context=context):
+        console.print(f"\n[yellow]KubeGuard is not installed in namespace '{kg_ns}'.[/yellow]\n")
+        sys.exit(1)
+
+    headers = {}
+    if state.token:
+        headers["Authorization"] = f"Bearer {state.token}"
+
+    try:
+        from kubeguard_cli.utils.portforward import PortForwardContext
+        with PortForwardContext(target=f"svc/{rel}", remote_port=8000, namespace=kg_ns, context=context, timeout=15) as base_url:
+            resp = requests.post(f"{base_url}/model/{version}/approve", headers=headers, timeout=15)
+            resp.raise_for_status()
+            data = resp.json()
+            console.print(f"\n[bold green]Successfully approved and promoted candidate model version v{data.get('active_version')} to ACTIVE.[/bold green]\n")
+    except Exception as e:
+        print_error(f"Failed to approve model v{version} via KubeGuard API: {e}")

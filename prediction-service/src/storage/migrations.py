@@ -230,7 +230,66 @@ class MigrationManager:
             """
         ]
 
+        v3_statements = [
+            f"""
+            CREATE TABLE IF NOT EXISTS training_runs (
+                id {pk_auto},
+                run_id VARCHAR(255) UNIQUE NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                started_at {real_type} NOT NULL,
+                completed_at {real_type},
+                triggered_by VARCHAR(100) NOT NULL,
+                training_window_start {real_type},
+                training_window_end {real_type},
+                sample_count INTEGER NOT NULL,
+                feature_schema_version VARCHAR(50) NOT NULL,
+                model_version INTEGER,
+                failure_reason TEXT,
+                created_at {real_type} NOT NULL
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_tr_run_id ON training_runs (run_id);",
+            "CREATE INDEX IF NOT EXISTS idx_tr_status ON training_runs (status);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS model_evaluations (
+                id {pk_auto},
+                evaluation_id VARCHAR(255) UNIQUE NOT NULL,
+                model_version INTEGER NOT NULL,
+                baseline_model_version INTEGER,
+                evaluation_window_seconds {real_type} NOT NULL,
+                sample_count INTEGER NOT NULL,
+                anomaly_rate_candidate {real_type} NOT NULL,
+                anomaly_rate_baseline {real_type},
+                anomaly_disagreement_rate {real_type},
+                score_distribution_delta {real_type},
+                result VARCHAR(50) NOT NULL,
+                evaluated_at {real_type} NOT NULL,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_me_ver ON model_evaluations (model_version);",
+            "CREATE INDEX IF NOT EXISTS idx_me_res ON model_evaluations (result);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS model_governance_audit (
+                id {pk_auto},
+                model_version INTEGER NOT NULL,
+                action VARCHAR(50) NOT NULL,
+                actor VARCHAR(100) NOT NULL,
+                timestamp {real_type} NOT NULL,
+                reason TEXT,
+                previous_active_version INTEGER,
+                new_active_version INTEGER,
+                details_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_mga_ver ON model_governance_audit (model_version);",
+            "CREATE INDEX IF NOT EXISTS idx_mga_action ON model_governance_audit (action);"
+        ]
+
         return [
             (1, "Initial KubeGuard HA Schema V1", v1_statements),
             (2, "Centralized Model Registry & Artifact Store V2", v2_statements),
+            (3, "Production ML Governance, Training Runs & Evaluation V3", v3_statements),
         ]

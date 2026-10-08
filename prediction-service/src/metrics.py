@@ -126,6 +126,31 @@ kubeguard_model_artifact_verification_failures_total = Counter(
     "Total model artifact SHA-256 checksum verification failures"
 )
 
+# Phase 26 Governance Metrics
+kubeguard_model_training_runs_total = Counter(
+    "kubeguard_model_training_runs_total",
+    "Total training run executions",
+    ["status"]
+)
+kubeguard_model_evaluations_total = Counter(
+    "kubeguard_model_evaluations_total",
+    "Total candidate model governance evaluations",
+    ["result"]
+)
+kubeguard_model_canary_evaluations_total = Counter(
+    "kubeguard_model_canary_evaluations_total",
+    "Total shadow canary sample evaluations"
+)
+kubeguard_model_promotions_total = Counter(
+    "kubeguard_model_promotions_total",
+    "Total model promotions to active state",
+    ["mode"]
+)
+kubeguard_model_retention_purges_total = Counter(
+    "kubeguard_model_retention_purges_total",
+    "Total superseded model artifacts purged by retention cleanup"
+)
+
 # Worker Health & Timestamps
 kubeguard_worker_last_success_timestamp = Gauge(
     "kubeguard_worker_last_success_timestamp",
