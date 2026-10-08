@@ -162,6 +162,22 @@ class PostgresBackend(DatabaseBackend):
             logger.error(f"Error releasing PostgreSQL lock '{lock_key}': {e}")
             return False
 
+    def reclaim_stale_locks(self, now: Optional[float] = None) -> int:
+        ts = now if now is not None else time.time()
+        sql = "DELETE FROM healing_locks WHERE expires_at < %s"
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(sql, (ts,))
+                    conn.commit()
+                    count = cursor.rowcount
+                    if count > 0:
+                        logger.info(f"Reclaimed {count} expired distributed lock(s) from PostgreSQL database.")
+                    return count
+        except Exception as e:
+            logger.error(f"Error reclaiming stale PostgreSQL locks: {e}")
+            return 0
+
     def close(self) -> None:
         if self._pool:
             try:

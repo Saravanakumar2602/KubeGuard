@@ -144,5 +144,21 @@ class SQLiteBackend(DatabaseBackend):
                 conn.commit()
                 return cursor.rowcount > 0
 
+    def reclaim_stale_locks(self, now: Optional[float] = None) -> int:
+        ts = now if now is not None else time.time()
+        with self._lock:
+            with self._connect() as conn:
+                cursor = conn.cursor()
+                try:
+                    cursor.execute("DELETE FROM healing_locks WHERE expires_at < ?", (ts,))
+                    conn.commit()
+                    count = cursor.rowcount
+                    if count > 0:
+                        logger.info(f"Reclaimed {count} expired distributed lock(s) from SQLite database.")
+                    return count
+                except Exception as e:
+                    logger.error(f"Error reclaiming stale SQLite locks: {e}")
+                    return 0
+
     def close(self) -> None:
         pass

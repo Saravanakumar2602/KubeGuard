@@ -49,6 +49,11 @@ class DatabaseBackend(abc.ABC):
         pass
 
     @abc.abstractmethod
+    def reclaim_stale_locks(self, now: Optional[float] = None) -> int:
+        """Purge or reclaim all expired distributed locks across the system. Returns reclaimed count."""
+        pass
+
+    @abc.abstractmethod
     def close(self) -> None:
         """Close database connections and cleanup resources."""
         pass

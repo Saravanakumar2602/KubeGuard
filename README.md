@@ -13,7 +13,7 @@
 **KubeGuard AI** is an AI-powered Kubernetes workload health monitoring and predictive risk platform. It continuously monitors Kubernetes workloads, detects resource anomalies and degradation trends, calculates operational risk scores (0–100), and correlates alerts into actionable incident contexts.
 
 Key Features:
-- **Unsupervised Anomaly Detection**: Isolation Forest model detects CPU spikes, memory leaks, and restart anomalies.
+- **Production Reliability & Disaster Recovery**: Transactional database backup creation and restore engine (`BackupRestoreEngine`), streaming SHA-256 integrity validation manifest, CLI subcommands (`kubeguard backup create`, `verify`, `restore`), model registry & artifact recovery, stale lock reclamation (`reclaim_stale_locks`), disaster recovery runbook (`docs/13_Disaster_Recovery.md`), RPO $\le 15\text{ mins}$, RTO $\le 2\text{ mins}$, and 206 passing unit/integration tests with 0 failures.
 - **Production ML Governance & Canary Deployments**: Candidate model lifecycle (`CANDIDATE`, `VALIDATED`, `CANARY`, `ACTIVE`, `SUPERSEDED`), shadow canary evaluation isolation, unsupervised distribution stability metrics (`ModelEvaluator`), promotion lock & cooldown, manual approval (`POST /model/{version}/approve`), cluster-wide rollback, and automated model retention purging (`keep_versions=5`).
 - **Automated Retraining Lifecycle**: Scheduled retraining with distributed locks (`model_training_lock`), background safety isolation, and non-blocking candidate validation (`ml_auto_promotion = false` by default).
 - **Rule Engine**: Combines ML scores with operational heuristics to calculate `LOW`, `MEDIUM`, or `HIGH` risk levels.

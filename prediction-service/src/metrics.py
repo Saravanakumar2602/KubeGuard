@@ -241,6 +241,38 @@ kubeguard_db_lock_conflicts_total = Counter(
     "Total distributed lock acquisition conflict events"
 )
 
+# Disaster Recovery Metrics (Phase 27)
+kubeguard_backup_operations_total = Counter(
+    "kubeguard_backup_operations_total",
+    "Total database backup operations executed",
+    ["status"]
+)
+kubeguard_restore_operations_total = Counter(
+    "kubeguard_restore_operations_total",
+    "Total database restore operations executed",
+    ["status"]
+)
+kubeguard_recovery_failures_total = Counter(
+    "kubeguard_recovery_failures_total",
+    "Total disaster recovery failures encountered",
+    ["component"]
+)
+kubeguard_lock_recovery_total = Counter(
+    "kubeguard_lock_recovery_total",
+    "Total stale distributed locks reclaimed during recovery",
+    ["lock_key"]
+)
+kubeguard_model_recovery_total = Counter(
+    "kubeguard_model_recovery_total",
+    "Total model registry and artifact recovery events",
+    ["status"]
+)
+kubeguard_database_recovery_total = Counter(
+    "kubeguard_database_recovery_total",
+    "Total database connection and schema recovery events",
+    ["status"]
+)
+
 
 
 def set_model_info_metric(source: str, version: int) -> None:
