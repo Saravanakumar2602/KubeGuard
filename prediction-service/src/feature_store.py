@@ -21,6 +21,10 @@ if feature_src not in sys.path:
 from feature_service import PodFeatures
 from contextlib import contextmanager
 
+from storage.database import DatabaseBackend
+from storage.sqlite_backend import SQLiteBackend
+from storage.migrations import MigrationManager
+
 from metrics import (
     kubeguard_feature_store_observations_total,
     kubeguard_feature_store_errors_total,
@@ -29,106 +33,42 @@ from metrics import (
 
 
 class FeatureStore:
-    """Repository for persistent storage of pod feature observations using SQLite."""
+    """Repository for persistent storage of pod feature observations using DatabaseBackend (SQLite or PostgreSQL)."""
 
-    def __init__(self, db_path: Optional[str] = None) -> None:
-        """Initialize FeatureStore with database path.
-
-        Args:
-            db_path: Path to SQLite database file. Defaults to FEATURE_STORE_PATH env var
-                     or '/data/kubeguard.db'.
-        """
-        if db_path:
-            self.db_path = db_path
+    def __init__(self, db_path: Optional[str] = None, backend: Optional[DatabaseBackend] = None) -> None:
+        """Initialize FeatureStore with DB path or DatabaseBackend instance."""
+        if backend:
+            self.backend = backend
+        elif db_path:
+            self.backend = SQLiteBackend(db_path=db_path)
         else:
-            self.db_path = os.environ.get("FEATURE_STORE_PATH", "/data/kubeguard.db")
+            path = os.environ.get("FEATURE_STORE_PATH", "/data/kubeguard.db")
+            self.backend = SQLiteBackend(db_path=path)
 
-        self._lock = threading.Lock()
-        self._initialize_db()
-
-    def _get_connection(self) -> sqlite3.Connection:
-        """Create and return a SQLite connection."""
-        # Ensure parent directory exists
-        db_dir = os.path.dirname(os.path.abspath(self.db_path))
-        if db_dir and not os.path.exists(db_dir):
-            os.makedirs(db_dir, exist_ok=True)
-
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-        except sqlite3.OperationalError as e:
-            logger.warning(f"Could not set PRAGMA journal_mode=WAL: {e}")
-        try:
-            conn.execute("PRAGMA busy_timeout=5000;")
-            conn.execute("PRAGMA foreign_keys=ON;")
-        except sqlite3.OperationalError as e:
-            logger.warning(f"Could not set SQLite PRAGMAs: {e}")
-        return conn
-
-    @contextmanager
-    def _connect(self):
-        """Context manager yielding a SQLite connection that is explicitly closed upon exit."""
-        conn = self._get_connection()
-        try:
-            yield conn
-        finally:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    def _initialize_db(self) -> None:
-        """Create database tables and indexes if they do not exist."""
-        with self._lock:
-            with self._connect() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS feature_observations (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        timestamp REAL NOT NULL,
-                        namespace TEXT NOT NULL,
-                        pod TEXT NOT NULL,
-                        cpu_current REAL,
-                        cpu_average REAL,
-                        cpu_max REAL,
-                        cpu_min REAL,
-                        cpu_trend REAL,
-                        memory_current REAL,
-                        memory_average REAL,
-                        memory_max REAL,
-                        memory_min REAL,
-                        memory_trend REAL,
-                        restart_count INTEGER
-                    )
-                    """
-                )
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_ns_pod_ts ON feature_observations (namespace, pod, timestamp)"
-                )
-                cursor.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_ts ON feature_observations (timestamp)"
-                )
-                conn.commit()
+        # Run schema migrations
+        MigrationManager(self.backend).initialize_schema()
         try:
             kubeguard_feature_store_records.set(self.count_features())
         except Exception:
             pass
-        logger.info(f"FeatureStore initialized at: {self.db_path}")
+
+    @property
+    def db_path(self) -> str:
+        if hasattr(self.backend, "db_path"):
+            return getattr(self.backend, "db_path")
+        return ""
+
+    @contextmanager
+    def _connect(self):
+        if hasattr(self.backend, "_connect"):
+            with self.backend._connect() as conn:
+                yield conn
+        else:
+            yield None
 
 
     def save_feature(self, f: PodFeatures, timestamp: Optional[float] = None) -> bool:
-        """Save a single PodFeatures observation to SQLite.
-
-        Args:
-            f: The PodFeatures object to persist.
-            timestamp: Observation timestamp (defaults to current time).
-
-        Returns:
-            True if saved, False if skipped due to invalid/incomplete data or duplicate window.
-        """
-        # Validate observation completeness
+        """Save a single PodFeatures observation to the configured DatabaseBackend."""
         if f.cpu_current is None or f.memory_current is None:
             logger.debug(f"Skipping storage for incomplete observation: {f.pod} in {f.namespace}")
             return False
@@ -136,79 +76,69 @@ class FeatureStore:
         ts = timestamp if timestamp is not None else time.time()
 
         try:
-            with self._lock:
-                with self._connect() as conn:
-                    cursor = conn.cursor()
+            # Deduplication check
+            check_sql = """
+                SELECT id FROM feature_observations
+                WHERE namespace = ? AND pod = ? AND ABS(timestamp - ?) < 5.0
+                LIMIT 1
+            """
+            dup = self.backend.fetchone(check_sql, (f.namespace, f.pod, ts))
+            if dup is not None:
+                logger.debug(f"Skipping duplicate observation for pod '{f.pod}' in window.")
+                return False
 
-                    # Deduplication: check if observation for same (ns, pod) exists within 5 seconds
-                    cursor.execute(
-                        """
-                        SELECT id FROM feature_observations
-                        WHERE namespace = ? AND pod = ? AND ABS(timestamp - ?) < 5.0
-                        LIMIT 1
-                        """,
-                        (f.namespace, f.pod, ts),
-                    )
-                    if cursor.fetchone() is not None:
-                        logger.debug(f"Skipping duplicate observation for pod '{f.pod}' in window.")
-                        return False
-
-                    cursor.execute(
-                        """
-                        INSERT INTO feature_observations (
-                            timestamp, namespace, pod,
-                            cpu_current, cpu_average, cpu_max, cpu_min, cpu_trend,
-                            memory_current, memory_average, memory_max, memory_min, memory_trend,
-                            restart_count
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            ts,
-                            f.namespace,
-                            f.pod,
-                            f.cpu_current,
-                            f.cpu_average,
-                            f.cpu_max,
-                            f.cpu_min,
-                            f.cpu_trend,
-                            f.memory_current,
-                            f.memory_average,
-                            f.memory_max,
-                            f.memory_min,
-                            f.memory_trend,
-                            f.restart_count,
-                        ),
-                    )
-                    conn.commit()
+            insert_sql = """
+                INSERT INTO feature_observations (
+                    timestamp, namespace, pod,
+                    cpu_current, cpu_average, cpu_max, cpu_min, cpu_trend,
+                    memory_current, memory_average, memory_max, memory_min, memory_trend,
+                    restart_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            self.backend.execute(
+                insert_sql,
+                (
+                    ts,
+                    f.namespace,
+                    f.pod,
+                    f.cpu_current,
+                    f.cpu_average,
+                    f.cpu_max,
+                    f.cpu_min,
+                    f.cpu_trend,
+                    f.memory_current,
+                    f.memory_average,
+                    f.memory_max,
+                    f.memory_min,
+                    f.memory_trend,
+                    f.restart_count,
+                ),
+            )
 
             kubeguard_feature_store_observations_total.inc()
             kubeguard_feature_store_records.set(self.count_features())
             return True
         except Exception as e:
             kubeguard_feature_store_errors_total.inc()
-            logger.error(f"Error persisting feature observation to SQLite: {e}")
+            logger.error(f"Error persisting feature observation: {e}")
             return False
-
 
     def count_features(self) -> int:
         """Return total count of feature observations in the database."""
-        with self._lock:
-            with self._connect() as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT COUNT(*) FROM feature_observations")
-                return cursor.fetchone()[0]
+        row = self.backend.fetchone("SELECT COUNT(*) as count FROM feature_observations")
+        if row:
+            return list(row.values())[0]
+        return 0
 
     def get_features(self, limit: Optional[int] = None) -> List[PodFeatures]:
         """Retrieve all stored feature observations as a list of PodFeatures objects."""
-        with self._lock:
-            with self._connect() as conn:
-                cursor = conn.cursor()
-                query = "SELECT * FROM feature_observations ORDER BY timestamp ASC"
-                if limit:
-                    query += f" LIMIT {limit}"
-                cursor.execute(query)
-                rows = cursor.fetchall()
+        query = "SELECT * FROM feature_observations ORDER BY timestamp ASC"
+        params = ()
+        if limit:
+            query += " LIMIT ?"
+            params = (limit,)
 
+        rows = self.backend.fetchall(query, params)
         results = []
         for row in rows:
             results.append(
@@ -233,15 +163,10 @@ class FeatureStore:
     def get_recent_features(self, seconds: float = 3600.0) -> List[PodFeatures]:
         """Retrieve feature observations recorded within the last N seconds."""
         cutoff = time.time() - seconds
-        with self._lock:
-            with self._connect() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT * FROM feature_observations WHERE timestamp >= ? ORDER BY timestamp ASC",
-                    (cutoff,),
-                )
-                rows = cursor.fetchall()
-
+        rows = self.backend.fetchall(
+            "SELECT * FROM feature_observations WHERE timestamp >= ? ORDER BY timestamp ASC",
+            (cutoff,),
+        )
         results = []
         for row in rows:
             results.append(
@@ -264,22 +189,9 @@ class FeatureStore:
         return results
 
     def delete_old_features(self, retention_days: int = 7) -> int:
-        """Purge feature observations older than the retention period.
-
-        Args:
-            retention_days: Number of days of history to retain.
-
-        Returns:
-            Number of deleted records.
-        """
+        """Purge feature observations older than the retention period."""
         cutoff = time.time() - (retention_days * 86400)
-        with self._lock:
-            with self._connect() as conn:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM feature_observations WHERE timestamp < ?", (cutoff,))
-                deleted = cursor.rowcount
-                conn.commit()
-
+        deleted = self.backend.execute("DELETE FROM feature_observations WHERE timestamp < ?", (cutoff,))
         if deleted > 0:
             logger.info(f"Purged {deleted} historical feature observations older than {retention_days} days.")
 
@@ -288,4 +200,5 @@ class FeatureStore:
         except Exception:
             pass
         return deleted
+
 

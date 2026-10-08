@@ -88,4 +88,59 @@ prometheusRule:
 grafanaDashboard:
   enabled: true
 
+healing:
+  enabled: false
+  dryRun: true
+  requireHighRisk: true
+  minIncidentAgeSeconds: 60
+  cooldownSeconds: 300
+  maxActionsPerHour: 3
+  allowedActions: "restart"
+  excludedNamespaces: "kube-system,monitoring,kubeguard"
+  excludedWorkloads: ""
+  rbac:
+    create: true
+
+database:
+  backend: sqlite
+  postgresql:
+    host: ""
+    port: 5432
+    name: "kubeguard"
+    user: "postgres"
+    password: ""
+    existingSecret: ""
+    secretKey: "db-password"
+    sslMode: "disable"
+    poolSize: 5
+    maxOverflow: 10
+
+webhook:
+  enabled: false
+  url: ""
+  method: "POST"
+  headers: ""
+  timeoutSeconds: 10
+  secret: ""
+  existingSecret: ""
+  secretKey: "webhook-secret"
+
+fleet:
+  enabled: false
+  role: "agent"
+  hubUrl: ""
+  clusterId: ""
+  clusterName: "default-cluster"
+  region: "ap-south-1"
+  environment: "production"
+  heartbeatIntervalSeconds: 15
+  offlineTimeoutSeconds: 60
+  syncIntervalSeconds: 15
+  batchSize: 100
+  maxBufferEvents: 10000
+  retryInitialDelaySeconds: 1
+  retryMaxDelaySeconds: 60
+  token: ""
+  existingSecret: ""
+  secretKey: "fleet-token"
 

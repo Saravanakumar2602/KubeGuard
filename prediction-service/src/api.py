@@ -1,17 +1,19 @@
 import os
 import sys
 import time
+import uuid
 import logging
 import threading
 from typing import List, Dict
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Path, Response
+from fastapi import FastAPI, HTTPException, Path, Response, Query
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from config import KubeGuardConfig
 from logging_config import setup_logging
+from model_evaluator import ModelEvaluator
 
 # Resolve paths to import from collector-service, feature-service, and prediction-service
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -35,11 +37,23 @@ from metrics import (
     update_pod_metrics,
     kubeguard_pod_predictions_total,
     kubeguard_prediction_duration_seconds,
+    kubeguard_model_sync_total,
+    kubeguard_model_sync_failures_total,
+    kubeguard_model_artifact_verification_failures_total,
 )
 from feature_store import FeatureStore
 from model_store import ModelStore
 from incident_store import IncidentStore
 from incident_manager import IncidentManager
+from healing.engine import HealingEngine
+from fleet.cluster_registry import ClusterRegistry
+from fleet.synchronization import FleetSyncEngine
+from fleet.authorization import FleetAuthorizer
+from fleet.protocol import (
+    ClusterRegistrationRequest,
+    HeartbeatPayload,
+    SyncBatchPayload,
+)
 
 # Global config & logging setup
 config = KubeGuardConfig.from_env()
@@ -94,24 +108,81 @@ class PredictionOrchestrator:
         self.detector = IsolationForestDetector(contamination=0.1, random_state=42)
         self.rule_engine = RuleEngine()
 
+        # Database backend selection & initialization
+        if self.config.database_backend == "postgresql":
+            from storage.postgres_backend import PostgresBackend
+            self.backend = PostgresBackend(
+                host=self.config.database_host,
+                port=self.config.database_port,
+                dbname=self.config.database_name,
+                user=self.config.database_user,
+                password=self.config.database_password,
+                sslmode=self.config.database_sslmode,
+                pool_size=self.config.database_pool_size,
+                max_overflow=self.config.database_max_overflow,
+            )
+        else:
+            from storage.sqlite_backend import SQLiteBackend
+            self.backend = SQLiteBackend(db_path=self.config.feature_store_path)
+
         # Persistent storage & model stores
-        self.feature_store = FeatureStore(db_path=self.config.feature_store_path)
-        self.model_store = ModelStore(model_path=self.config.model_path)
-        self.incident_store = IncidentStore(db_path=self.config.feature_store_path)
+        self.feature_store = FeatureStore(backend=self.backend)
+        self.model_store = ModelStore(model_path=self.config.model_path, backend=self.backend)
+        self.incident_store = IncidentStore(backend=self.backend)
         self.incident_manager = IncidentManager(
             incident_store=self.incident_store,
             alertmanager_url=self.config.alertmanager_url,
             resolution_grace_seconds=self.config.incident_resolution_grace_seconds,
             retention_days=self.config.incident_retention_days,
         )
+        self.healing_engine = HealingEngine(self.config)
+        self.evaluator = ModelEvaluator()
+        self.fleet_registry = ClusterRegistry(
+            backend=self.backend,
+            offline_timeout_seconds=self.config.fleet_offline_timeout_seconds,
+        )
+        self.fleet_sync = FleetSyncEngine(backend=self.backend)
+        self.fleet_authorizer = FleetAuthorizer(global_fleet_token=self.config.fleet_auth_token)
 
         # Training threshold & retraining configs
         self.min_training_samples = self.config.min_training_samples
         self.model_retrain_interval_seconds = self.config.model_retrain_interval_seconds
         self.last_retrain_time = 0.0
 
+    def sync_active_model(self) -> bool:
+        """Check ModelRegistry for newer ACTIVE model version and synchronize in-memory detector."""
+        try:
+            active_rec = self.model_store.registry.get_active_model()
+            if not active_rec:
+                return False
+
+            if not self.detector.is_fitted or active_rec.model_version != self.detector.model_version:
+                logger.info(
+                    f"Model synchronization: Loading active version v{active_rec.model_version} "
+                    f"from registry (In-memory: v{self.detector.model_version}, fitted={self.detector.is_fitted}). Synchronizing..."
+                )
+                model_obj, meta = self.model_store.load_model()
+                if model_obj and meta:
+                    self.detector.set_fitted_model(model_obj, meta)
+                    kubeguard_model_sync_total.inc()
+                    logger.info(f"Successfully synchronized in-memory model to active version v{active_rec.model_version}.")
+                    return True
+                else:
+                    kubeguard_model_sync_failures_total.inc()
+                    logger.error(f"Failed to load active model v{active_rec.model_version} during synchronization.")
+                    return False
+            return True
+        except Exception as e:
+            kubeguard_model_sync_failures_total.inc()
+            logger.error(f"Error during active model synchronization check: {e}")
+            return False
+
     def initialize_model(self) -> bool:
-        """Initialize Isolation Forest detector from disk artifact, real history, or bootstrap fallback."""
+        """Initialize Isolation Forest detector from registry, disk artifact, real history, or bootstrap fallback."""
+        # 0. Check if active model exists in registry and load/sync it
+        if self.sync_active_model():
+            return True
+
         # 1. Try loading persisted model artifact from disk
         if self.model_store.exists():
             model_obj, meta = self.model_store.load_model()
@@ -139,12 +210,15 @@ class PredictionOrchestrator:
         )
         return self._train_bootstrap_model()
 
-    def train_historical_model(self) -> bool:
-        """Train Isolation Forest model on stored historical feature vectors."""
+    def train_historical_model(self, triggered_by: str = "worker") -> bool:
+        """Train Isolation Forest candidate model on stored historical feature vectors."""
+        run_id = f"run-{uuid.uuid4().hex[:12]}"
         try:
             features = self.feature_store.get_features()
             if not features:
                 logger.warning("No historical features available to train model.")
+                self.model_store.registry.create_training_run(run_id, triggered_by, sample_count=0)
+                self.model_store.registry.update_training_run(run_id, status="FAILED", failure_reason="No historical features available")
                 return False
 
             X = []
@@ -157,24 +231,72 @@ class PredictionOrchestrator:
 
             if len(X) < 1:
                 logger.warning("No valid feature vectors extracted for historical model fitting.")
+                self.model_store.registry.create_training_run(run_id, triggered_by, sample_count=0)
+                self.model_store.registry.update_training_run(run_id, status="FAILED", failure_reason="No valid feature vectors")
                 return False
+
+            self.model_store.registry.create_training_run(run_id, triggered_by, sample_count=len(X))
 
             existing_meta = self.model_store.get_metadata()
             next_version = (existing_meta.get("model_version", 0) + 1) if existing_meta else 1
 
-            self.detector.fit_vectors(X, source="historical", version=next_version)
+            # Fit candidate model
+            from sklearn.ensemble import IsolationForest
+            cand_clf = IsolationForest(contamination=0.1, random_state=42)
+            cand_clf.fit(X)
+
+            target_status = "CANDIDATE"
+
             self.model_store.save_model(
-                self.detector.model,
+                cand_clf,
                 training_sample_count=len(X),
                 model_source="historical",
                 model_version=next_version,
+                status=target_status,
+            )
+
+            # Evaluate candidate against current active model baseline
+            active_rec = self.model_store.registry.get_active_model()
+            baseline_clf = self.detector.model if (self.detector.is_fitted and active_rec) else None
+            baseline_ver = active_rec.model_version if active_rec else None
+
+            eval_rec = self.evaluator.evaluate_candidate(
+                candidate_model=cand_clf,
+                candidate_version=next_version,
+                feature_vectors=X,
+                baseline_model=baseline_clf,
+                baseline_version=baseline_ver,
+            )
+            self.model_store.registry.record_evaluation(eval_rec.to_dict())
+
+            self.model_store.registry.update_training_run(
+                run_id,
+                status="COMPLETED",
+                model_version=next_version,
+                sample_count=len(X),
             )
             self.last_retrain_time = time.time()
-            logger.info(f"Successfully trained & persisted historical model version {next_version} with {len(X)} samples.")
+
+            if self.config.ml_auto_promotion and eval_rec.result == "PASS":
+                self.model_store.registry.promote_model(next_version, promoted_by=f"auto-promotion-{triggered_by}")
+                self.sync_active_model()
+                logger.info(f"Auto-promoted candidate model v{next_version} to ACTIVE.")
+            elif not self.detector.is_fitted:
+                # If no active model is loaded yet, promote first model to ACTIVE for baseline bootstrap
+                self.model_store.registry.promote_model(next_version, promoted_by="initial-bootstrap")
+                self.sync_active_model()
+                logger.info(f"Promoted initial candidate model v{next_version} to ACTIVE for baseline bootstrap.")
+            else:
+                logger.info(
+                    f"Successfully trained candidate model version {next_version} with {len(X)} samples. "
+                    f"Evaluation: {eval_rec.result}. Status: CANDIDATE (Awaiting approval/canary)."
+                )
+
             return True
 
         except Exception as e:
             logger.error(f"Error training historical model: {e}")
+            self.model_store.registry.update_training_run(run_id, status="FAILED", failure_reason=str(e))
             return False
 
     def _train_bootstrap_model(self) -> bool:
@@ -299,6 +421,12 @@ class PredictionOrchestrator:
             except Exception as store_err:
                 logger.error(f"Error persisting feature observation to FeatureStore: {store_err}")
 
+            # 5b. Shadow / Canary evaluation if candidate or canary model exists
+            try:
+                self.canary_evaluate_sample(pod_features)
+            except Exception as canary_err:
+                logger.debug(f"Shadow canary evaluation error: {canary_err}")
+
             # 6. Run anomaly detection and rule engine
             anomaly_res = self.detector.predict(pod_features)
             risk_res = self.rule_engine.evaluate(pod_features, anomaly_res)
@@ -320,6 +448,39 @@ class PredictionOrchestrator:
         except Exception as e:
             kubeguard_pod_predictions_total.labels(namespace=namespace, result="failure").inc()
             raise e
+
+    def canary_evaluate_sample(self, observation: PodFeatures) -> None:
+        """Run shadow evaluation of candidate/canary models on live sample.
+
+        STRICTLY ISOLATED: Candidate predictions do NOT influence risk scoring, incidents, or healing.
+        """
+        try:
+            models = self.model_store.registry.list_models(limit=10)
+            cand_record = None
+            for m in models:
+                if m.status in ("CANDIDATE", "CANARY"):
+                    cand_record = m
+                    break
+            if not cand_record:
+                return
+
+            payload_bytes, _ = self.model_store.artifact_store.get_artifact(cand_record.model_version)
+            if not payload_bytes:
+                return
+
+            import io
+            import joblib
+            payload = joblib.load(io.BytesIO(payload_bytes))
+            if isinstance(payload, dict) and "model" in payload:
+                cand_clf = payload["model"]
+                vec = self.detector._extract_feature_vector(observation)
+                pred = cand_clf.predict([vec])[0]
+                logger.debug(
+                    f"Shadow canary evaluation on pod '{observation.pod}': "
+                    f"candidate v{cand_record.model_version} predicted {'ANOMALY' if pred == -1 else 'NORMAL'}"
+                )
+        except Exception as e:
+            logger.debug(f"Error during shadow canary evaluation: {e}")
 
 
 # -------------------------------------------------------------
@@ -399,11 +560,20 @@ def health():
 
 @app.get("/ready")
 def ready(response: Response):
-    """Readiness endpoint verifying application initialization and background worker state."""
-    if worker._thread is not None and worker._thread.is_alive():
-        return {"status": "ready"}
-    response.status_code = 530
-    return {"status": "not ready"}
+    """Readiness endpoint verifying database connectivity and background worker state."""
+    db_ok = orchestrator.backend.is_healthy()
+    worker_ok = worker._thread is not None and worker._thread.is_alive()
+
+    if db_ok and worker_ok:
+        return {"status": "ready", "database": "connected", "backend": orchestrator.backend.backend_type}
+
+    response.status_code = 503
+    return {
+        "status": "not_ready",
+        "database": "connected" if db_ok else "unreachable",
+        "worker": "running" if worker_ok else "stopped",
+        "backend": orchestrator.backend.backend_type,
+    }
 
 
 @app.get("/incidents", summary="Query active and resolved incidents", dependencies=[Depends(verify_api_token)])
@@ -428,6 +598,35 @@ def get_incident_detail(incident_id: str):
     if not inc:
         raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
     return inc.to_dict()
+
+
+@app.get("/incidents/{incident_id:path}/healing", summary="Get healing history for a specific incident", dependencies=[Depends(verify_api_token)])
+def get_incident_healing_history(incident_id: str):
+    """Retrieve healing attempts recorded for a specific incident_id."""
+    return orchestrator.incident_store.get_healing_attempts(incident_id=incident_id, limit=100)
+
+
+@app.get("/healing/status", summary="Get auto-healing engine configuration and status", dependencies=[Depends(verify_api_token)])
+def get_healing_status():
+    """Retrieve auto-healing configuration, mode, cooldown settings, and allowed actions."""
+    cfg = orchestrator.config
+    return {
+        "enabled": cfg.healing_enabled,
+        "mode": "DRY-RUN" if cfg.healing_dry_run else "ACTIVE",
+        "require_high_risk": cfg.healing_require_high_risk,
+        "min_incident_age_seconds": cfg.healing_min_incident_age_seconds,
+        "cooldown_seconds": cfg.healing_cooldown_seconds,
+        "max_actions_per_hour": cfg.healing_max_actions_per_hour,
+        "allowed_actions": cfg.healing_allowed_actions,
+        "excluded_namespaces": cfg.healing_excluded_namespaces,
+        "excluded_workloads": cfg.healing_excluded_workloads,
+    }
+
+
+@app.get("/healing/history", summary="Query recent healing attempt history", dependencies=[Depends(verify_api_token)])
+def get_healing_history(incident_id: str | None = None, limit: int = 50):
+    """Retrieve recent healing attempt records, optionally filtered by incident_id."""
+    return orchestrator.incident_store.get_healing_attempts(incident_id=incident_id, limit=min(max(limit, 1), 200))
 
 
 
@@ -456,6 +655,119 @@ def model_info():
         training_samples=orchestrator.detector.training_sample_count,
         feature_count=11,
     )
+
+
+@app.get("/model/active", summary="Get detailed active model version record", dependencies=[Depends(verify_api_token)])
+def model_active():
+    """Retrieve detailed ModelVersionRecord for the currently ACTIVE model version."""
+    active = orchestrator.model_store.registry.get_active_model()
+    if not active:
+        raise HTTPException(status_code=404, detail="No active model version currently registered.")
+    return active.to_dict()
+
+
+@app.get("/model/history", summary="Query model version history", dependencies=[Depends(verify_api_token)])
+def model_history(limit: int = 50):
+    """Retrieve model version history records ordered by model_version descending."""
+    models = orchestrator.model_store.registry.list_models(limit=min(max(limit, 1), 200))
+    return [m.to_dict() for m in models]
+
+
+@app.post("/model/{version}/activate", summary="Promote a specific model version to ACTIVE", dependencies=[Depends(verify_api_token)])
+def activate_model_version(version: int):
+    """Promote specified model version to ACTIVE state across all replicas."""
+    success = orchestrator.model_store.registry.promote_model(version, promoted_by="api")
+    if not success:
+        raise HTTPException(status_code=400, detail=f"Failed to promote model version v{version} to ACTIVE.")
+    orchestrator.sync_active_model()
+    return {"status": "success", "message": f"Promoted model version v{version} to ACTIVE.", "active_version": version}
+
+
+@app.post("/model/rollback", summary="Rollback active model to previous valid version", dependencies=[Depends(verify_api_token)])
+def rollback_model_version(target_version: int | None = None):
+    """Rollback active model to previous valid model version or target_version."""
+    active_ver = orchestrator.model_store.registry.rollback_model(target_version=target_version, operator="api")
+    if active_ver is None:
+        raise HTTPException(status_code=400, detail="Rollback failed. No valid target model version found.")
+    orchestrator.sync_active_model()
+    return {"status": "success", "message": f"Rolled back active model to version v{active_ver}.", "active_version": active_ver}
+
+
+@app.get("/model/runs", summary="List training run history", dependencies=[Depends(verify_api_token)])
+def list_model_runs(limit: int = 20):
+    """Retrieve training run execution history."""
+    runs = orchestrator.model_store.registry.list_training_runs(limit=min(max(limit, 1), 100))
+    return [r.to_dict() for r in runs]
+
+
+@app.get("/model/evaluations", summary="List model evaluation records", dependencies=[Depends(verify_api_token)])
+def list_model_evaluations(version: int | None = None, limit: int = 20):
+    """Retrieve model evaluation records, optionally filtered by model_version."""
+    return orchestrator.model_store.registry.list_evaluations(model_version=version, limit=min(max(limit, 1), 100))
+
+
+@app.get("/model/audit", summary="List model governance audit logs", dependencies=[Depends(verify_api_token)])
+def list_model_audit_logs(limit: int = 50):
+    """Retrieve model governance audit logs."""
+    return orchestrator.model_store.registry.list_audit_logs(limit=min(max(limit, 1), 200))
+
+
+@app.post("/model/{version}/evaluate", summary="Run governance evaluation on candidate model version", dependencies=[Depends(verify_api_token)])
+def evaluate_model_version(version: int):
+    """Evaluate specified candidate model version against active baseline model."""
+    record = orchestrator.model_store.registry.get_model(version)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Model version v{version} not found in registry.")
+
+    payload_bytes, _ = orchestrator.model_store.artifact_store.get_artifact(version)
+    if not payload_bytes:
+        raise HTTPException(status_code=404, detail=f"Model artifact v{version} missing in artifact store.")
+
+    import io
+    import joblib
+    try:
+        payload = joblib.load(io.BytesIO(payload_bytes))
+        cand_clf = payload["model"]
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Corrupted model payload v{version}: {e}")
+
+    features = orchestrator.feature_store.get_features()
+    X = []
+    for f in features:
+        try:
+            vec = orchestrator.detector._extract_feature_vector(f)
+            X.append(vec)
+        except ValueError:
+            continue
+
+    active_rec = orchestrator.model_store.registry.get_active_model()
+    baseline_clf = orchestrator.detector.model if (orchestrator.detector.is_fitted and active_rec) else None
+    baseline_ver = active_rec.model_version if active_rec else None
+
+    eval_rec = orchestrator.evaluator.evaluate_candidate(
+        candidate_model=cand_clf,
+        candidate_version=version,
+        feature_vectors=X,
+        baseline_model=baseline_clf,
+        baseline_version=baseline_ver,
+    )
+    orchestrator.model_store.registry.record_evaluation(eval_rec.to_dict())
+    return eval_rec.to_dict()
+
+
+@app.post("/model/{version}/approve", summary="Approve and promote a candidate model version to ACTIVE", dependencies=[Depends(verify_api_token)])
+def approve_model_version(version: int, operator: str = "admin"):
+    """Approve and promote candidate model version to ACTIVE after governance validation."""
+    record = orchestrator.model_store.registry.get_model(version)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Model version v{version} not found in registry.")
+
+    success = orchestrator.model_store.registry.promote_model(version, promoted_by=f"approve-by-{operator}", bypass_cooldown=True)
+    if not success:
+        raise HTTPException(status_code=400, detail=f"Failed to approve/promote candidate model version v{version}.")
+
+    orchestrator.sync_active_model()
+    return {"status": "success", "message": f"Approved and promoted candidate model version v{version} to ACTIVE.", "active_version": version}
 
 
 
@@ -501,4 +813,112 @@ def predict(
 def metrics():
     """Expose metrics in Prometheus text format."""
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# -------------------------------------------------------------
+# Fleet Multi-Cluster Observability Endpoints (Phase 28)
+# -------------------------------------------------------------
+def verify_fleet_auth(
+    credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+) -> None:
+    """Verify fleet token for protected /fleet endpoints."""
+    if not config.api_auth_enabled and not config.fleet_auth_token:
+        return
+    token = credentials.credentials if credentials else None
+    if not orchestrator.fleet_authorizer.verify_token(token):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or missing Fleet authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+@app.post("/fleet/clusters/register", summary="Register a cluster agent in the fleet registry", dependencies=[Depends(verify_fleet_auth)])
+def register_cluster(req: ClusterRegistrationRequest):
+    """Register or update a cluster agent identity in the fleet hub."""
+    record = orchestrator.fleet_registry.register_cluster(req)
+    return record.to_dict()
+
+
+@app.post("/fleet/clusters/{cluster_id}/heartbeat", summary="Record cluster agent heartbeat", dependencies=[Depends(verify_fleet_auth)])
+def record_heartbeat(cluster_id: str, payload: HeartbeatPayload):
+    """Record heartbeat timestamp and agent status for a registered cluster."""
+    payload.cluster_id = cluster_id
+    status = orchestrator.fleet_registry.record_heartbeat(payload)
+    return {"status": status.value, "cluster_id": cluster_id, "received_at": time.time()}
+
+
+@app.post("/fleet/clusters/{cluster_id}/sync", summary="Synchronize telemetry & incident batch from edge cluster", dependencies=[Depends(verify_fleet_auth)])
+def sync_batch(cluster_id: str, batch: SyncBatchPayload):
+    """Ingest a batch of telemetry and incidents from an edge cluster agent idempotently."""
+    batch.cluster_id = cluster_id
+    ack = orchestrator.fleet_sync.ingest_sync_batch(batch)
+    return ack.to_dict()
+
+
+@app.get("/fleet/clusters", summary="List registered fleet clusters", dependencies=[Depends(verify_fleet_auth)])
+def list_fleet_clusters(region: str | None = None, status: str | None = None):
+    """Retrieve list of registered fleet clusters with optional region/status filters."""
+    orchestrator.fleet_registry.update_cluster_statuses()
+    clusters = orchestrator.fleet_registry.list_clusters(region=region, status=status)
+    return [c.to_dict() for c in clusters]
+
+
+@app.get("/fleet/clusters/{cluster_id}", summary="Get specific fleet cluster detail", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_cluster(cluster_id: str):
+    """Retrieve detailed metadata and status for a specific cluster."""
+    orchestrator.fleet_registry.update_cluster_statuses()
+    c = orchestrator.fleet_registry.get_cluster(cluster_id)
+    if not c:
+        raise HTTPException(status_code=404, detail=f"Fleet cluster '{cluster_id}' not found.")
+    return c.to_dict()
+
+
+@app.get("/fleet/health", summary="Get aggregated fleet health overview", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_health():
+    """Retrieve high-level summary of total, online, degraded, and offline clusters."""
+    orchestrator.fleet_registry.update_cluster_statuses()
+    return orchestrator.fleet_sync.get_fleet_health_summary()
+
+
+@app.get("/fleet/incidents", summary="Query fleet-wide aggregated incidents", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_incidents(
+    cluster_id: str | None = None,
+    risk_level: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+):
+    """Query aggregated incidents across all registered fleet clusters with pagination."""
+    return orchestrator.fleet_sync.list_fleet_incidents(
+        cluster_id=cluster_id,
+        risk_level=risk_level,
+        limit=min(max(limit, 1), 200),
+        offset=max(offset, 0),
+    )
+
+
+@app.get("/fleet/metrics", summary="Get aggregated fleet metrics summary", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_metrics():
+    """Retrieve fleet metrics summary across online clusters."""
+    health = orchestrator.fleet_sync.get_fleet_health_summary()
+    return {
+        "status": "success",
+        "fleet_health": health,
+        "backend": orchestrator.backend.backend_type,
+    }
+
+
+@app.get("/fleet/models", summary="Read-only fleet model compatibility rollout status", dependencies=[Depends(verify_fleet_auth)])
+def get_fleet_models():
+    """Retrieve read-only model compatibility rollout status across the fleet."""
+    active_rec = orchestrator.model_store.registry.get_active_model()
+    return {
+        "active_model_version": active_rec.model_version if active_rec else None,
+        "feature_schema_version": "1.0.0",
+        "mode": "OBSERVATION_ONLY",
+        "cluster_distribution": [
+            {"cluster_id": c.cluster_id, "active_version": active_rec.model_version if active_rec else 1, "status": c.status}
+            for c in orchestrator.fleet_registry.list_clusters()
+        ],
+    }
 

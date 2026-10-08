@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-healing-test
+  namespace: kubeguard-e2e
+  labels:
+    app: kubeguard-e2e-healing
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubeguard-e2e-healing
+  template:
+    metadata:
+      labels:
+        app: kubeguard-e2e-healing
+    spec:
+      containers:
+      - name: workload
+        image: python:3.11-alpine
+        command:
+        - python
+        - -c
+        - |
+          import time, os, sys, multiprocessing
+
+          print("Starting KubeGuard E2E test workload...")
+          stress_mode = os.environ.get("STRESS_MODE", "normal")
+          fail_readiness = os.environ.get("FAIL_READINESS", "false").lower() == "true"
+
+          if fail_readiness:
+              print("Readiness failure mode activated. Exiting with error.")
+              sys.exit(1)
+
+          if stress_mode == "cpu":
+              print("CPU stress mode activated.")
+              def burn():
+                  while True:
+                      pass
+              procs = [multiprocessing.Process(target=burn) for _ in range(2)]
+              for p in procs:
+                  p.start()
+
+          elif stress_mode == "memory":
+              print("Memory growth mode activated.")
+              allocations = []
+              for i in range(8):
+                  allocations.append(b' ' * (10 * 1024 * 1024))
+                  time.sleep(2)
+
+          while True:
+              time.sleep(1)
+        env:
+        - name: STRESS_MODE
+          value: "normal"
+        - name: FAIL_READINESS
+          value: "false"
+        resources:
+          limits:
+            cpu: "500m"
+            memory: "128Mi"
+          requests:
+            cpu: "100m"
+            memory: "64Mi"
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - "test ! -f /tmp/unhealthy"
+          initialDelaySeconds: 2
+          periodSeconds: 2

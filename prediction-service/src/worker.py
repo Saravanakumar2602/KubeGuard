@@ -92,6 +92,13 @@ class MonitoringWorker:
             cycle_failed = False
 
             try:
+                # 0. Synchronize active model version across replicas if updated
+                try:
+                    if hasattr(self.orchestrator, "sync_active_model"):
+                        self.orchestrator.sync_active_model()
+                except Exception as sync_err:
+                    logger.error(f"Error during worker model synchronization check: {sync_err}")
+
                 # 1. Ensure the detector is trained
                 if not self.orchestrator.detector.is_fitted:
                     logger.info("Model not yet trained. Triggering baseline model initialization...")
@@ -140,24 +147,65 @@ class MonitoringWorker:
                     except Exception as alert_err:
                         logger.error(f"Error executing Alertmanager alert correlation: {alert_err}")
 
+                    # 4b. Evaluate auto-healing for active incidents
+                    try:
+                        if hasattr(self.orchestrator, "healing_engine") and self.orchestrator.healing_engine:
+                            active_incidents = self.orchestrator.incident_store.get_incidents(status="active")
+                            for inc in active_incidents:
+                                c_at = time.time()
+                                if isinstance(inc.created_at, str):
+                                    try:
+                                        c_at = time.mktime(time.strptime(inc.created_at, "%Y-%m-%dT%H:%M:%SZ"))
+                                    except Exception:
+                                        c_at = time.time()
+                                elif isinstance(inc.created_at, (int, float)):
+                                    c_at = float(inc.created_at)
+
+                                attempt = self.orchestrator.healing_engine.process_incident(
+                                    incident_id=inc.incident_id,
+                                    namespace=inc.namespace,
+                                    pod=inc.pod,
+                                    risk_level=inc.risk_level,
+                                    risk_score=inc.risk_score,
+                                    incident_created_at=c_at,
+                                    incident_store=self.orchestrator.incident_store,
+                                )
+                                if attempt and attempt.get("status") in ("DRY_RUN", "SUCCEEDED", "FAILED"):
+                                    self.orchestrator.incident_store.record_healing_attempt(attempt)
+                    except Exception as heal_err:
+                        logger.error(f"Error executing auto-healing scan: {heal_err}")
+
                     # Mark successful cycle timestamp
                     self.last_success_timestamp = time.time()
                     kubeguard_worker_last_success_timestamp.set(self.last_success_timestamp)
                     kubeguard_worker_pods_evaluated.set(len(active_pods))
                     kubeguard_monitoring_cycle_duration_seconds.observe(time.time() - cycle_start)
 
-                    # 5. Periodic model retraining check
+                    # 5. Periodic model retraining check (Enabled only if config.ml_retraining_enabled is True)
                     now = time.time()
-                    if (now - last_retrain_check) >= self.orchestrator.model_retrain_interval_seconds:
+                    if self.config.ml_retraining_enabled and (now - last_retrain_check) >= self.orchestrator.model_retrain_interval_seconds:
                         last_retrain_check = now
                         try:
                             sample_count = self.orchestrator.feature_store.count_features()
                             if sample_count >= self.orchestrator.min_training_samples:
-                                logger.info(
-                                    f"Retraining interval elapsed and {sample_count} samples available. "
-                                    "Retraining historical Isolation Forest model..."
-                                )
-                                self.orchestrator.train_historical_model()
+                                lock_key = "model_training_lock"
+                                lock_owner = f"worker-{os.getpid()}"
+                                acquired = True
+                                if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "acquire_lock"):
+                                    acquired = self.orchestrator.backend.acquire_lock(lock_key, lock_owner, ttl_seconds=300.0)
+
+                                if acquired:
+                                    try:
+                                        logger.info(
+                                            f"Retraining interval elapsed and {sample_count} samples available. "
+                                            "Retraining candidate Isolation Forest model..."
+                                        )
+                                        self.orchestrator.train_historical_model(triggered_by="worker-scheduler")
+                                    finally:
+                                        if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "release_lock"):
+                                            self.orchestrator.backend.release_lock(lock_key, lock_owner)
+                                else:
+                                    logger.info("Model retraining lock active on another replica. Skipping simultaneous retraining.")
                         except Exception as retrain_err:
                             logger.error(f"Error during periodic model retraining: {retrain_err}")
 
@@ -169,8 +217,10 @@ class MonitoringWorker:
                             self.orchestrator.incident_store.delete_old_resolved_incidents(
                                 self.config.incident_retention_days
                             )
+                            # Purge old superseded model artifacts
+                            self.orchestrator.model_store.registry.purge_old_models(self.config.ml_keep_versions)
                         except Exception as ret_err:
-                            logger.error(f"Error purging old features/incidents: {ret_err}")
+                            logger.error(f"Error purging old features/incidents/models: {ret_err}")
 
 
                 else:

@@ -113,6 +113,43 @@ kubeguard_model_info = Gauge(
     "Active Isolation Forest model state and provenance",
     ["source", "version"]
 )
+kubeguard_model_sync_total = Counter(
+    "kubeguard_model_sync_total",
+    "Total model synchronization events across replicas"
+)
+kubeguard_model_sync_failures_total = Counter(
+    "kubeguard_model_sync_failures_total",
+    "Total model synchronization failures across replicas"
+)
+kubeguard_model_artifact_verification_failures_total = Counter(
+    "kubeguard_model_artifact_verification_failures_total",
+    "Total model artifact SHA-256 checksum verification failures"
+)
+
+# Phase 26 Governance Metrics
+kubeguard_model_training_runs_total = Counter(
+    "kubeguard_model_training_runs_total",
+    "Total training run executions",
+    ["status"]
+)
+kubeguard_model_evaluations_total = Counter(
+    "kubeguard_model_evaluations_total",
+    "Total candidate model governance evaluations",
+    ["result"]
+)
+kubeguard_model_canary_evaluations_total = Counter(
+    "kubeguard_model_canary_evaluations_total",
+    "Total shadow canary sample evaluations"
+)
+kubeguard_model_promotions_total = Counter(
+    "kubeguard_model_promotions_total",
+    "Total model promotions to active state",
+    ["mode"]
+)
+kubeguard_model_retention_purges_total = Counter(
+    "kubeguard_model_retention_purges_total",
+    "Total superseded model artifacts purged by retention cleanup"
+)
 
 # Worker Health & Timestamps
 kubeguard_worker_last_success_timestamp = Gauge(
@@ -156,6 +193,116 @@ kubeguard_active_incidents = Gauge(
 kubeguard_incident_duration_seconds = Histogram(
     "kubeguard_incident_duration_seconds",
     "Duration of resolved incidents in seconds"
+)
+
+# Auto-Healing Observability Metrics (Phase 20)
+kubeguard_healing_attempts_total = Counter(
+    "kubeguard_healing_attempts_total",
+    "Total auto-healing attempts executed",
+    ["action", "status", "namespace"]
+)
+kubeguard_healing_failures_total = Counter(
+    "kubeguard_healing_failures_total",
+    "Total auto-healing failures encountered",
+    ["action", "namespace"]
+)
+kubeguard_healing_duration_seconds = Histogram(
+    "kubeguard_healing_duration_seconds",
+    "Auto-healing execution duration in seconds",
+    ["action"]
+)
+kubeguard_healing_enabled = Gauge(
+    "kubeguard_healing_enabled",
+    "Auto-healing globally enabled flag (1 = enabled, 0 = disabled)"
+)
+kubeguard_healing_dry_run = Gauge(
+    "kubeguard_healing_dry_run",
+    "Auto-healing dry-run mode flag (1 = dry-run, 0 = active execution)"
+)
+
+# Webhook Remediation Metrics (Phase 24)
+kubeguard_webhook_requests_total = Counter(
+    "kubeguard_webhook_requests_total",
+    "Total webhook remediation HTTP requests issued",
+    ["status_code"]
+)
+kubeguard_webhook_duration_seconds = Histogram(
+    "kubeguard_webhook_duration_seconds",
+    "Webhook remediation HTTP response duration in seconds"
+)
+
+# Centralized DB & Lock Observability Metrics (Phase 24)
+kubeguard_db_lock_acquisition_duration_seconds = Histogram(
+    "kubeguard_db_lock_acquisition_duration_seconds",
+    "Duration of distributed lock acquisition in seconds"
+)
+kubeguard_db_lock_conflicts_total = Counter(
+    "kubeguard_db_lock_conflicts_total",
+    "Total distributed lock acquisition conflict events"
+)
+
+# Disaster Recovery Metrics (Phase 27)
+kubeguard_backup_operations_total = Counter(
+    "kubeguard_backup_operations_total",
+    "Total database backup operations executed",
+    ["status"]
+)
+kubeguard_restore_operations_total = Counter(
+    "kubeguard_restore_operations_total",
+    "Total database restore operations executed",
+    ["status"]
+)
+kubeguard_recovery_failures_total = Counter(
+    "kubeguard_recovery_failures_total",
+    "Total disaster recovery failures encountered",
+    ["component"]
+)
+kubeguard_lock_recovery_total = Counter(
+    "kubeguard_lock_recovery_total",
+    "Total stale distributed locks reclaimed during recovery",
+    ["lock_key"]
+)
+kubeguard_model_recovery_total = Counter(
+    "kubeguard_model_recovery_total",
+    "Total model registry and artifact recovery events",
+    ["status"]
+)
+kubeguard_database_recovery_total = Counter(
+    "kubeguard_database_recovery_total",
+    "Total database connection and schema recovery events",
+    ["status"]
+)
+
+# Multi-Cluster Fleet Observability Metrics (Phase 28)
+kubeguard_fleet_clusters_total = Gauge(
+    "kubeguard_fleet_clusters_total",
+    "Current total registered fleet clusters by status",
+    ["status"]
+)
+kubeguard_fleet_events_received_total = Counter(
+    "kubeguard_fleet_events_received_total",
+    "Total fleet telemetry & incident events ingested centrally"
+)
+kubeguard_fleet_events_rejected_total = Counter(
+    "kubeguard_fleet_events_rejected_total",
+    "Total fleet events rejected due to schema or validation errors"
+)
+kubeguard_fleet_sync_batches_total = Counter(
+    "kubeguard_fleet_sync_batches_total",
+    "Total synchronization batch requests processed"
+)
+kubeguard_fleet_sync_failures_total = Counter(
+    "kubeguard_fleet_sync_failures_total",
+    "Total synchronization batch processing failures"
+)
+kubeguard_fleet_buffered_events = Gauge(
+    "kubeguard_fleet_buffered_events",
+    "Current number of queued events in edge agent buffer"
+)
+kubeguard_fleet_heartbeat_age_seconds = Gauge(
+    "kubeguard_fleet_heartbeat_age_seconds",
+    "Elapsed time in seconds since last received heartbeat from cluster",
+    ["cluster_id"]
 )
 
 

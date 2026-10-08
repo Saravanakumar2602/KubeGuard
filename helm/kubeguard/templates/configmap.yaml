@@ -20,6 +20,30 @@ data:
   ALERTMANAGER_URL: {{ .Values.alertmanager.url | quote }}
   INCIDENT_RESOLUTION_GRACE_SECONDS: {{ .Values.incident.resolutionGraceSeconds | quote }}
   INCIDENT_RETENTION_DAYS: {{ .Values.incident.retentionDays | quote }}
+  HEALING_ENABLED: {{ .Values.healing.enabled | quote }}
+  HEALING_DRY_RUN: {{ .Values.healing.dryRun | quote }}
+  HEALING_REQUIRE_HIGH_RISK: {{ .Values.healing.requireHighRisk | quote }}
+  HEALING_MIN_INCIDENT_AGE_SECONDS: {{ .Values.healing.minIncidentAgeSeconds | quote }}
+  HEALING_COOLDOWN_SECONDS: {{ .Values.healing.cooldownSeconds | quote }}
+  HEALING_MAX_ACTIONS_PER_HOUR: {{ .Values.healing.maxActionsPerHour | quote }}
+  HEALING_ALLOWED_ACTIONS: {{ .Values.healing.allowedActions | quote }}
+  HEALING_EXCLUDED_NAMESPACES: {{ .Values.healing.excludedNamespaces | quote }}
+  HEALING_EXCLUDED_WORKLOADS: {{ .Values.healing.excludedWorkloads | quote }}
+  DATABASE_BACKEND: {{ .Values.database.backend | quote }}
+  DATABASE_HOST: {{ .Values.database.postgresql.host | quote }}
+  DATABASE_PORT: {{ .Values.database.postgresql.port | quote }}
+  DATABASE_NAME: {{ .Values.database.postgresql.name | quote }}
+  DATABASE_USER: {{ .Values.database.postgresql.user | quote }}
+  DATABASE_SSLMODE: {{ .Values.database.postgresql.sslMode | quote }}
+  DATABASE_POOL_SIZE: {{ .Values.database.postgresql.poolSize | quote }}
+  DATABASE_MAX_OVERFLOW: {{ .Values.database.postgresql.maxOverflow | quote }}
+  REPLICA_COUNT: {{ .Values.replicaCount | quote }}
+  WEBHOOK_ENABLED: {{ if and .Values.webhook .Values.webhook.enabled }}"true"{{ else }}"false"{{ end }}
+  WEBHOOK_URL: {{ if .Values.webhook }}{{ .Values.webhook.url | quote }}{{ else }}""{{ end }}
+  WEBHOOK_METHOD: {{ if .Values.webhook }}{{ .Values.webhook.method | quote }}{{ else }}"POST"{{ end }}
+  WEBHOOK_HEADERS: {{ if .Values.webhook }}{{ .Values.webhook.headers | quote }}{{ else }}""{{ end }}
+  WEBHOOK_TIMEOUT_SECONDS: {{ if .Values.webhook }}{{ .Values.webhook.timeoutSeconds | quote }}{{ else }}"10"{{ end }}
+
 
 
 

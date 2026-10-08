@@ -13,7 +13,10 @@
 **KubeGuard AI** is an AI-powered Kubernetes workload health monitoring and predictive risk platform. It continuously monitors Kubernetes workloads, detects resource anomalies and degradation trends, calculates operational risk scores (0–100), and correlates alerts into actionable incident contexts.
 
 Key Features:
-- **Unsupervised Anomaly Detection**: Isolation Forest model detects CPU spikes, memory leaks, and restart anomalies.
+- **Multi-Cluster Fleet Observability & Edge Synchronization**: Hub-and-Spoke fleet architecture (`ClusterRegistry`, `FleetSyncEngine`, `LocalEventBuffer`, `FleetAuthorizer`), cluster heartbeat tracking (`ONLINE`, `DEGRADED`, `OFFLINE`), sequence ACK checkpoints, idempotent incident aggregation (`cluster_id + local_incident_id`), CLI subcommands (`kubeguard fleet clusters`, `status`, `health`, `incidents`), Migration V4 schema, documentation (`docs/14_Multi_Cluster_Fleet.md`), strict security boundary against cross-cluster auto-healing, disabled by default (`fleet.enabled = false`), and 214 passing unit/integration tests with 0 failures.
+- **Production Reliability & Disaster Recovery**: Transactional database backup creation and restore engine (`BackupRestoreEngine`), streaming SHA-256 integrity validation manifest, CLI subcommands (`kubeguard backup create`, `verify`, `restore`), model registry & artifact recovery, stale lock reclamation (`reclaim_stale_locks`), disaster recovery runbook (`docs/13_Disaster_Recovery.md`), RPO $\le 15\text{ mins}$, RTO $\le 2\text{ mins}$.
+- **Production ML Governance & Canary Deployments**: Candidate model lifecycle (`CANDIDATE`, `VALIDATED`, `CANARY`, `ACTIVE`, `SUPERSEDED`), shadow canary evaluation isolation, unsupervised distribution stability metrics (`ModelEvaluator`), promotion lock & cooldown, manual approval (`POST /model/{version}/approve`), cluster-wide rollback, and automated model retention purging (`keep_versions=5`).
+- **Automated Retraining Lifecycle**: Scheduled retraining with distributed locks (`model_training_lock`), background safety isolation, and non-blocking candidate validation (`ml_auto_promotion = false` by default).
 - **Rule Engine**: Combines ML scores with operational heuristics to calculate `LOW`, `MEDIUM`, or `HIGH` risk levels.
 - **Incident Correlation**: Correlates ML signals, metric trends, and Prometheus Alertmanager alerts into incident timelines.
 - **Self-Observability & Prometheus Integration**: Exposes internal operational telemetry (`kubeguard_*` metrics) and provides Grafana dashboards.
@@ -133,6 +136,18 @@ View firing Prometheus alerts:
 kubeguard alerts
 ```
 
+Inspect Centralized Model Registry status & history:
+```bash
+# Check active model version, SHA-256 checksum, and training sample count
+kubeguard model status
+
+# List model version history
+kubeguard model list
+
+# Rollback active model to previous valid version
+kubeguard model rollback --version 1
+```
+
 ### Viewing Metrics in Prometheus
 Port-forward Prometheus to your local machine:
 ```bash
@@ -234,7 +249,129 @@ helm template kubeguard helm/kubeguard --namespace kubeguard
 
 ---
 
-## 5. Release Automation Process
+## Multi-Action Auto-Healing Engine (Phase 22)
+
+KubeGuard AI extends Kubernetes observability from `Predict -> Detect -> Alert` into closed-loop auto-remediation: `Predict -> Decide -> Action Selection -> Safety Validation -> Action Execution -> Verification -> Record`.
+
+### Supported Remediation Actions
+1. **`RESTART_POD`**: Safely deletes a degraded pod via official Kubernetes `CoreV1Api`. Controlled workload replacement pod is created automatically by controller.
+2. **`ROLLOUT_RESTART`**: Triggers a Kubernetes-native Deployment rollout restart via `AppsV1Api` patch (pod template annotation `kubeguard.io/restartedAt = timestamp`). Creates a new ReplicaSet cleanly without shell commands.
+3. **`POD_EVICT`**: Submits a pod eviction request via official Kubernetes Eviction API (`CoreV1Api.create_namespaced_pod_eviction`). Fully respects Kubernetes **PodDisruptionBudgets (PDB)** and fails/blocks safely if eviction would violate PDB constraints.
+
+> [!WARNING]
+> `POD_EVICT` is more disruptive than a normal pod restart and is protected by Kubernetes PodDisruptionBudgets. It must be explicitly permitted in `allowedActions`.
+
+### Action Selection & Safety Controls
+- **ML / Policy Separation**: ML model detects risk and anomaly scores; explicit `HealingPolicy` and `ActionSelector` determine appropriate remediation action.
+- **Least-Disruptive Priority**: Prefers least disruptive valid action (`RESTART_POD` -> `ROLLOUT_RESTART` -> `POD_EVICT`) based on incident context and explicit allowlists.
+- **Disabled by Default**: `healing.enabled = false` (Must be explicitly enabled by cluster operators).
+- **Dry-Run Mode First**: `healing.dryRun = true` logs remediation recommendations without modifying cluster resources.
+- **HIGH Risk Requirement**: Remediations are strictly restricted to `HIGH` risk incidents (`score >= 60`).
+- **Cooldown & Action Limits**: Enforces configurable cooldown (default: `300s`) and hourly action limits (default: `3/hour`).
+- **Namespace & Workload Exclusion**: Default excluded namespaces include `kube-system`, `monitoring`, and `kubeguard`.
+- **Narrow RBAC**: Requires minimal Pod delete, Deployment patch, and Pod eviction permissions. Never uses `cluster-admin`.
+
+### CLI Commands for Auto-Healing
+Inspect auto-healing status and execution history using the KubeGuard CLI:
+
+```bash
+# View healing status, allowed actions, and safety configurations
+kubeguard healing status
+
+# View recent healing attempt history across all actions and targets
+kubeguard healing history
+```
+
+### Enabling Auto-Healing via Helm
+To enable Dry-Run mode:
+```yaml
+healing:
+  enabled: true
+  dryRun: true
+```
+
+To activate live Auto-Healing with multi-action remediation:
+```yaml
+healing:
+  enabled: true
+  dryRun: false
+  cooldownSeconds: 300
+  maxActionsPerHour: 3
+  allowedActions: "restart,rollout_restart,pod_evict"
+  excludedNamespaces: "kube-system,monitoring,kubeguard"
+```
+
+---
+
+## Centralized State & High Availability (Phase 23)
+
+KubeGuard AI supports horizontal scaling across multiple active replicas (`replicaCount > 1`) when backed by a centralized **PostgreSQL** database.
+
+### Single-Replica vs. Multi-Replica HA Architecture
+
+| Feature | Single-Replica (Development) | Multi-Replica (Production HA) |
+|---|---|---|
+| **Database Backend** | `sqlite` (default) | `postgresql` |
+| **Replica Count** | `replicaCount: 1` | `replicaCount: 3` (or more) |
+| **Persistence** | Embedded SQLite file on PVC | Centralized PostgreSQL database |
+| **Distributed Lock** | Thread-level Lock | Database-backed atomic `healing_locks` |
+| **Cooldown / Limits** | Single-replica state | Cluster-wide shared DB state |
+| **Model Retraining** | Local worker thread | Distributed DB training lock |
+
+### Configuring PostgreSQL via Helm
+To deploy multi-replica KubeGuard with PostgreSQL:
+
+```yaml
+replicaCount: 3
+
+database:
+  backend: postgresql
+  postgresql:
+    host: "postgres.monitoring.svc.cluster.local"
+    port: 5432
+    name: "kubeguard"
+    user: "kubeguard"
+    existingSecret: "kubeguard-db-credentials"
+    secretKey: "db-password"
+    sslMode: "require"
+    poolSize: 10
+    maxOverflow: 20
+```
+
+> [!IMPORTANT]
+> Running multiple KubeGuard replicas (`replicaCount > 1`) with SQLite backend (`database.backend = sqlite`) is blocked at startup to prevent state divergence and duplicate auto-healing actions.
+
+---
+
+## Custom Webhook Remediation & Enterprise Observability (Phase 24)
+
+KubeGuard AI supports **Custom Webhook Remediation** (`WEBHOOK`), allowing external orchestrators (Argo Workflows, Ansible Automation Controller, ServiceNow, PagerDuty, or custom microservices) to handle complex remediation pipelines.
+
+### Key Capabilities
+- **Unified Pipeline**: Webhook remediation flows through the exact same policy evaluation, distributed locking, cooldown timers, rate limiting, verification, and timeline auditing as Kubernetes-native actions.
+- **HMAC SHA-256 Signatures**: Supports payload signing via `X-KubeGuard-Signature` header when `WEBHOOK_SECRET` is set.
+- **Enterprise Observability**: Exposes detailed Prometheus metrics (`kubeguard_webhook_requests_total`, `kubeguard_webhook_duration_seconds`, `kubeguard_db_lock_acquisition_duration_seconds`, `kubeguard_db_lock_conflicts_total`).
+- **Disabled by Default**: Webhooks are disabled by default (`webhook.enabled = false`, `allowedActions: "restart"`).
+
+### Enabling Webhook Remediation via Helm
+
+```yaml
+webhook:
+  enabled: true
+  url: "https://automation.internal/api/v1/remediate"
+  method: "POST"
+  headers: "X-Cluster-Env: production"
+  timeoutSeconds: 10
+  existingSecret: "kubeguard-webhook-secret"
+  secretKey: "webhook-secret"
+
+healing:
+  enabled: true
+  dryRun: false
+  allowedActions: "restart,rollout_restart,pod_evict,webhook"
+```
+
+
 
 KubeGuard uses GitHub Actions for continuous integration and automated releases.
 

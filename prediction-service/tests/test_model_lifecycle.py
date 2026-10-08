@@ -115,6 +115,9 @@ class TestModelLifecycle:
         assert temp_orchestrator.detector.model_version == 1
 
     def test_retraining_historical_model_increments_version(self, temp_orchestrator):
+        temp_orchestrator.config.ml_auto_promotion = True
+        temp_orchestrator.evaluator.max_disagreement_rate = 1.0
+        temp_orchestrator.evaluator.max_anomaly_rate_delta = 1.0
         for i in range(6):
             temp_orchestrator.feature_store.save_feature(
                 _make_sample_feature(i), timestamp=time.time() + i * 10

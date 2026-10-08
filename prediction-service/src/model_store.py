@@ -1,7 +1,8 @@
-"""Model persistence layer for Isolation Forest artifacts using joblib."""
+"""Model persistence layer for Isolation Forest artifacts integrated with Centralized Model Registry."""
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 import time
@@ -30,18 +31,22 @@ DEFAULT_FEATURE_NAMES = [
 
 
 from metrics import kubeguard_model_load_total
+from storage.database import DatabaseBackend
+from storage.artifact_store import ModelArtifactStore, LocalArtifactStore, DatabaseBlobStore
+from model_registry import ModelRegistry, ModelState, CURRENT_FEATURE_SCHEMA_VERSION
 
 
 class ModelStore:
-    """Manages model artifact serialization, loading, and metadata tracking."""
+    """Manages model artifact serialization, loading, registry metadata tracking, and checksum verification."""
 
-    def __init__(self, model_path: Optional[str] = None) -> None:
-        """Initialize ModelStore.
-
-        Args:
-            model_path: Path to serialized model file (.joblib). Defaults to MODEL_PATH
-                        env var or '/data/kubeguard-isolation-forest.joblib'.
-        """
+    def __init__(
+        self,
+        model_path: Optional[str] = None,
+        backend: Optional[DatabaseBackend] = None,
+        registry: Optional[ModelRegistry] = None,
+        artifact_store: Optional[ModelArtifactStore] = None,
+    ) -> None:
+        """Initialize ModelStore with path, database backend, model registry, and artifact store."""
         if model_path:
             self.model_path = model_path
         else:
@@ -50,10 +55,33 @@ class ModelStore:
             )
 
         self.meta_path = self.model_path + ".json"
+        self.backend = backend
         self._lock = threading.Lock()
 
+        if not self.backend:
+            from storage.sqlite_backend import SQLiteBackend
+            from storage.migrations import MigrationManager
+            db_file = self.model_path + ".db"
+            self.backend = SQLiteBackend(db_path=db_file)
+            MigrationManager(self.backend).initialize_schema()
+
+        # Artifact store selection
+        if artifact_store:
+            self.artifact_store = artifact_store
+        else:
+            self.artifact_store = DatabaseBlobStore(self.backend)
+
+        # Registry selection
+        if registry:
+            self.registry = registry
+        else:
+            self.registry = ModelRegistry(self.backend, self.artifact_store)
+
     def exists(self) -> bool:
-        """Return True if a serialized model artifact exists on disk."""
+        """Return True if an ACTIVE model artifact exists in the registry or disk."""
+        active = self.registry.get_active_model()
+        if active:
+            return self.artifact_store.exists(active.model_version)
         return os.path.exists(self.model_path)
 
     def save_model(
@@ -62,110 +90,155 @@ class ModelStore:
         training_sample_count: int,
         model_source: str = "historical",
         model_version: Optional[int] = None,
+        status: str = ModelState.ACTIVE.value,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Serialize model artifact and metadata to disk.
+        """Atomically serialize model artifact, compute SHA-256 checksum, and register in ModelRegistry.
 
         Args:
             model: Fitted IsolationForest scikit-learn model object.
             training_sample_count: Number of observations used to fit the model.
             model_source: Source of training data ('bootstrap' or 'historical').
             model_version: Explicit model generation version number.
+            status: Target ModelState for the model.
 
         Returns:
             The metadata dictionary saved alongside the model artifact.
         """
         with self._lock:
-            # Ensure parent directory exists
-            model_dir = os.path.dirname(os.path.abspath(self.model_path))
-            if model_dir and not os.path.exists(model_dir):
-                os.makedirs(model_dir, exist_ok=True)
-
             # Determine next version
-            existing_meta = self._read_metadata_file()
             if model_version is not None:
                 version = model_version
-            elif existing_meta and "model_version" in existing_meta:
-                version = existing_meta["model_version"] + 1
             else:
-                version = 1
+                active_rec = self.registry.get_active_model()
+                if active_rec:
+                    version = active_rec.model_version + 1
+                else:
+                    latest = self.registry.list_models(limit=1)
+                    version = (latest[0].model_version + 1) if latest else 1
 
-            metadata = {
+            meta = {
                 "model_version": version,
                 "trained_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "trained_at_timestamp": time.time(),
                 "training_sample_count": training_sample_count,
                 "model_source": model_source,
-                "contamination": getattr(model, "contamination", "auto"),
+                "contamination": getattr(model, "contamination", 0.05),
                 "random_state": getattr(model, "random_state", 42),
                 "feature_names": DEFAULT_FEATURE_NAMES,
+                "feature_schema_version": CURRENT_FEATURE_SCHEMA_VERSION,
+                "algorithm": "IsolationForest",
             }
+            if metadata:
+                meta.update(metadata)
 
             payload = {
                 "model": model,
-                "metadata": metadata,
+                "metadata": meta,
             }
 
-            # Atomic save via joblib
-            temp_path = self.model_path + ".tmp"
-            try:
-                joblib.dump(payload, temp_path)
-                os.replace(temp_path, self.model_path)
-                logger.info(
-                    f"Saved model (version {version}, source={model_source}, samples={training_sample_count}) to {self.model_path}"
-                )
-                return metadata
-            except Exception as e:
-                logger.error(f"Failed to write model artifact to {temp_path}: {e}")
-                if os.path.exists(temp_path):
-                    try:
-                        os.remove(temp_path)
-                    except OSError:
-                        pass
-                raise
+            # Serialize to in-memory bytes
+            buf = io.BytesIO()
+            joblib.dump(payload, buf)
+            payload_bytes = buf.getvalue()
 
+            # Atomic publication in registry & artifact store
+            self.registry.register_model(
+                version=version,
+                metadata=meta,
+                artifact_bytes=payload_bytes,
+                status=status,
+                promoted_by="worker",
+            )
+
+            # Local disk backup for backwards compatibility
+            try:
+                model_dir = os.path.dirname(os.path.abspath(self.model_path))
+                if model_dir and not os.path.exists(model_dir):
+                    os.makedirs(model_dir, exist_ok=True)
+                temp_path = self.model_path + ".tmp"
+                with open(temp_path, "wb") as f:
+                    f.write(payload_bytes)
+                os.replace(temp_path, self.model_path)
+            except Exception as disk_err:
+                logger.warning(f"Failed to save local model disk backup: {disk_err}")
+
+            logger.info(
+                f"Successfully saved and published model v{version} (source={model_source}, samples={training_sample_count})."
+            )
+            return meta
 
     def load_model(self) -> Tuple[Optional[IsolationForest], Optional[Dict[str, Any]]]:
-        """Load serialized model and metadata from disk.
+        """Load serialized active model and metadata from registry or disk fallback.
 
         Returns:
             Tuple of (IsolationForest model object, metadata dict). Returns (None, None) if missing or invalid.
         """
-        if not self.exists():
+        with self._lock:
+            active_record = self.registry.get_active_model()
+            if active_record:
+                ver = active_record.model_version
+                # 1. Check artifact checksum integrity
+                if not self.registry.verify_artifact_integrity(ver):
+                    logger.error(f"Checksum verification failed for active model v{ver}. Refusing to load.")
+                    kubeguard_model_load_total.labels(result="failure").inc()
+                    return None, None
+
+                # 2. Retrieve artifact bytes
+                payload_bytes, _ = self.artifact_store.get_artifact(ver)
+                if not payload_bytes:
+                    logger.error(f"Active model version v{ver} binary artifact missing in artifact store.")
+                    kubeguard_model_load_total.labels(result="missing").inc()
+                    return None, None
+
+                # 3. Deserialize and validate schema
+                try:
+                    payload = joblib.load(io.BytesIO(payload_bytes))
+                    if isinstance(payload, dict) and "model" in payload and "metadata" in payload:
+                        feat_schema = payload["metadata"].get("feature_schema_version", CURRENT_FEATURE_SCHEMA_VERSION)
+                        if feat_schema != CURRENT_FEATURE_SCHEMA_VERSION:
+                            logger.error(f"Incompatible feature schema '{feat_schema}' in model v{ver}.")
+                            kubeguard_model_load_total.labels(result="failure").inc()
+                            return None, None
+
+                        logger.info(
+                            f"Loaded active model version v{ver} from registry "
+                            f"(source={payload['metadata'].get('model_source')}, samples={payload['metadata'].get('training_sample_count')})"
+                        )
+                        kubeguard_model_load_total.labels(result="success").inc()
+                        return payload["model"], payload["metadata"]
+                    else:
+                        logger.warning(f"Corrupted model structure in registry v{ver}.")
+                        kubeguard_model_load_total.labels(result="failure").inc()
+                        return None, None
+                except Exception as e:
+                    logger.error(f"Error loading model artifact v{ver} from registry: {e}")
+                    kubeguard_model_load_total.labels(result="failure").inc()
+                    return None, None
+
+            # Fallback to local disk file if registry has no active model yet
+            if os.path.exists(self.model_path):
+                try:
+                    payload = joblib.load(self.model_path)
+                    if isinstance(payload, dict) and "model" in payload and "metadata" in payload:
+                        logger.info(f"Loaded disk fallback model from {self.model_path}")
+                        kubeguard_model_load_total.labels(result="success").inc()
+                        return payload["model"], payload["metadata"]
+                except Exception as disk_e:
+                    logger.error(f"Error loading fallback model from {self.model_path}: {disk_e}")
+                    kubeguard_model_load_total.labels(result="failure").inc()
+                    return None, None
+
             kubeguard_model_load_total.labels(result="missing").inc()
             return None, None
 
-        with self._lock:
-            try:
-                payload = joblib.load(self.model_path)
-                if isinstance(payload, dict) and "model" in payload and "metadata" in payload:
-                    logger.info(
-                        f"Loaded persisted model from {self.model_path} "
-                        f"(version={payload['metadata'].get('model_version')}, source={payload['metadata'].get('model_source')})"
-                    )
-                    kubeguard_model_load_total.labels(result="success").inc()
-                    return payload["model"], payload["metadata"]
-                else:
-                    logger.warning(f"Corrupted model file structure at {self.model_path}")
-                    kubeguard_model_load_total.labels(result="failure").inc()
-                    return None, None
-            except Exception as e:
-                logger.error(f"Error loading model artifact from {self.model_path}: {e}")
-                kubeguard_model_load_total.labels(result="failure").inc()
-                return None, None
-
-
     def get_metadata(self) -> Optional[Dict[str, Any]]:
-        """Read model metadata without deserializing full model pipeline."""
+        """Read active model metadata without deserializing full model pipeline."""
+        active = self.registry.get_active_model()
+        if active:
+            return active.to_dict()
         _, meta = self.load_model()
         return meta
 
     def _read_metadata_file(self) -> Optional[Dict[str, Any]]:
-        if not self.exists():
-            return None
-        try:
-            payload = joblib.load(self.model_path)
-            if isinstance(payload, dict):
-                return payload.get("metadata")
-        except Exception:
-            pass
-        return None
+        return self.get_metadata()

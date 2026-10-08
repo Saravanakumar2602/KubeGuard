@@ -1,0 +1,122 @@
+"""kubeguard backup — create, verify, and restore KubeGuard database backups."""
+
+from __future__ import annotations
+
+import os
+import sys
+from typing import Optional
+
+import typer
+
+from kubeguard_cli.utils.output import console, print_error, print_json, print_table
+
+backup_app = typer.Typer(
+    name="backup",
+    help="Create, verify, and restore KubeGuard database and ML model backups.",
+    no_args_is_help=True,
+)
+
+
+@backup_app.command("create")
+def create(
+    output_dir: str = typer.Option(".", "--output-dir", "-o", help="Directory where backup package ZIP is saved."),
+    db_path: str = typer.Option("kubeguard.db", "--db-path", help="Path to SQLite database file (if using SQLite)."),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
+) -> None:
+    """Create a verified ZIP backup package of KubeGuard database and model artifacts."""
+    try:
+        from storage.sqlite_backend import SQLiteBackend
+        from storage.backup_restore import BackupRestoreEngine
+
+        backend = SQLiteBackend(db_path=db_path)
+        engine = BackupRestoreEngine(backend=backend)
+
+        zip_path, meta = engine.create_backup(output_dir=output_dir)
+
+        if as_json:
+            print_json(meta.to_dict())
+            return
+
+        console.print(f"\n[bold green]✓ Backup package successfully created![/bold green]")
+        console.print(f"[bold]Backup ID:[/bold] {meta.backup_id}")
+        console.print(f"[bold]Archive Path:[/bold] {zip_path}")
+        console.print(f"[bold]SHA-256 Checksum:[/bold] {meta.checksum_sha256}")
+        console.print(f"[bold]File Size:[/bold] {meta.file_size_bytes} bytes")
+        console.print(f"[bold]Schema Version:[/bold] v{meta.schema_version}")
+        console.print(f"[bold]Active Model Version:[/bold] {meta.active_model_version or 'None'}\n")
+
+    except Exception as e:
+        print_error(f"Failed to create backup package: {e}")
+        sys.exit(1)
+
+
+@backup_app.command("verify")
+def verify(
+    backup_path: str = typer.Argument(..., help="Path to the backup ZIP file to verify."),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
+) -> None:
+    """Verify SHA-256 checksum and package integrity of a backup archive."""
+    try:
+        from storage.sqlite_backend import SQLiteBackend
+        from storage.backup_restore import BackupRestoreEngine
+
+        backend = SQLiteBackend(db_path=":memory:")
+        engine = BackupRestoreEngine(backend=backend)
+
+        is_valid, meta, message = engine.verify_backup(backup_path)
+
+        if as_json:
+            out = {
+                "valid": is_valid,
+                "message": message,
+                "metadata": meta.to_dict() if meta else None,
+            }
+            print_json(out)
+            return
+
+        if is_valid and meta:
+            console.print(f"\n[bold green]✓ Backup archive integrity verified successfully![/bold green]")
+            console.print(f"[bold]Backup ID:[/bold] {meta.backup_id}")
+            console.print(f"[bold]Created At:[/bold] {meta.created_at_iso}")
+            console.print(f"[bold]App Version:[/bold] {meta.app_version}")
+            console.print(f"[bold]Schema Version:[/bold] v{meta.schema_version}")
+            console.print(f"[bold]Checksum:[/bold] {meta.checksum_sha256}\n")
+        else:
+            print_error(f"Backup verification failed: {message}")
+            sys.exit(1)
+
+    except Exception as e:
+        print_error(f"Error reading backup archive: {e}")
+        sys.exit(1)
+
+
+@backup_app.command("restore")
+def restore(
+    backup_path: str = typer.Argument(..., help="Path to the backup ZIP file to restore."),
+    db_path: str = typer.Option("kubeguard.db", "--db-path", help="Path to SQLite database file."),
+    force: bool = typer.Option(False, "--force", help="Must be supplied to confirm explicit database restoration."),
+) -> None:
+    """Restore database state and model artifacts from a verified backup package."""
+    if not force:
+        print_error("Restore operation requires '--force' flag to explicitly confirm dataset overwrites.")
+        sys.exit(1)
+
+    try:
+        from storage.sqlite_backend import SQLiteBackend
+        from storage.backup_restore import BackupRestoreEngine
+
+        backend = SQLiteBackend(db_path=db_path)
+        engine = BackupRestoreEngine(backend=backend)
+
+        success, message = engine.restore_backup(backup_path, force=True)
+
+        if success:
+            console.print(f"\n[bold green]✓ Database restore completed successfully![/bold green]")
+            console.print(f"[dim]{message}[/dim]\n")
+        else:
+            print_error(f"Database restore failed: {message}")
+            sys.exit(1)
+
+    except Exception as e:
+        print_error(f"Failed to restore database: {e}")
+        sys.exit(1)

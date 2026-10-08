@@ -82,5 +82,14 @@ spec:
       annotations:
         summary: "KubeGuard pod prediction failures detected"
         description: "KubeGuard recorded {{ `{{` }} $value {{ `}}` }} pod prediction failures in namespace {{ `{{` }} $labels.namespace {{ `}}` }} over the last 5 minutes."
+
+    - alert: KubeGuardHealingFailure
+      expr: increase(kubeguard_healing_failures_total[10m]) > 0
+      for: 2m
+      labels:
+        severity: warning
+      annotations:
+        summary: "KubeGuard auto-healing failure detected"
+        description: "KubeGuard auto-healing failed {{ `{{` }} $value {{ `}}` }} time(s) for action {{ `{{` }} $labels.action {{ `}}` }} in namespace {{ `{{` }} $labels.namespace {{ `}}` }}."
 {{- end }}
 

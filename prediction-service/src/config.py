@@ -43,6 +43,56 @@ class KubeGuardConfig:
     incident_retention_days: int = 30
     api_auth_enabled: bool = False
     api_token: str = ""
+    healing_enabled: bool = False
+    healing_dry_run: bool = True
+    healing_require_high_risk: bool = True
+    healing_min_incident_age_seconds: float = 60.0
+    healing_cooldown_seconds: float = 300.0
+    healing_max_actions_per_hour: int = 3
+    healing_allowed_actions: List[str] = field(default_factory=lambda: ["restart"])
+    healing_excluded_namespaces: List[str] = field(
+        default_factory=lambda: ["kube-system", "monitoring", "kubeguard"]
+    )
+    healing_excluded_workloads: List[str] = field(default_factory=list)
+    healing_pod_evict_respect_pdb: bool = True
+    webhook_enabled: bool = False
+    webhook_url: str = ""
+    webhook_method: str = "POST"
+    webhook_headers: str = ""
+    webhook_timeout_seconds: float = 10.0
+    webhook_secret: str = ""
+    database_backend: str = "sqlite"
+    database_host: str = "localhost"
+    database_port: int = 5432
+    database_name: str = "kubeguard"
+    database_user: str = "postgres"
+    database_password: str = ""
+    database_sslmode: str = "disable"
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+    replica_count: int = 1
+    ml_retraining_enabled: bool = False
+    ml_auto_promotion: bool = False
+    ml_require_evaluation: bool = True
+    ml_require_canary: bool = True
+    ml_canary_duration_seconds: float = 300.0
+    ml_promotion_cooldown_seconds: float = 60.0
+    ml_keep_versions: int = 5
+    fleet_enabled: bool = False
+    fleet_role: str = "agent"
+    fleet_hub_url: str = ""
+    fleet_cluster_id: str = field(default_factory=lambda: os.environ.get("FLEET_CLUSTER_ID", ""))
+    fleet_cluster_name: str = field(default_factory=lambda: os.environ.get("FLEET_CLUSTER_NAME", "default-cluster"))
+    fleet_region: str = field(default_factory=lambda: os.environ.get("FLEET_REGION", "ap-south-1"))
+    fleet_environment: str = field(default_factory=lambda: os.environ.get("FLEET_ENVIRONMENT", "production"))
+    fleet_heartbeat_interval_seconds: float = 15.0
+    fleet_offline_timeout_seconds: float = 60.0
+    fleet_sync_interval_seconds: float = 15.0
+    fleet_batch_size: int = 100
+    fleet_max_buffer_events: int = 10000
+    fleet_retry_initial_delay_seconds: float = 1.0
+    fleet_retry_max_delay_seconds: float = 60.0
+    fleet_auth_token: str = ""
 
     @classmethod
     def from_env(cls) -> KubeGuardConfig:
@@ -143,6 +193,95 @@ class KubeGuardConfig:
         api_auth_enabled = raw_auth in {"true", "1", "yes"}
         api_token = os.environ.get("API_TOKEN", "").strip()
 
+        # 12. Healing config
+        raw_h_enabled = os.environ.get("HEALING_ENABLED", "false").strip().lower()
+        healing_enabled = raw_h_enabled in {"true", "1", "yes"}
+
+        raw_h_dry_run = os.environ.get("HEALING_DRY_RUN", "true").strip().lower()
+        healing_dry_run = raw_h_dry_run not in {"false", "0", "no"}
+
+        raw_h_req_high = os.environ.get("HEALING_REQUIRE_HIGH_RISK", "true").strip().lower()
+        healing_require_high_risk = raw_h_req_high not in {"false", "0", "no"}
+
+        healing_min_age = float(os.environ.get("HEALING_MIN_INCIDENT_AGE_SECONDS", "60"))
+        healing_cooldown = float(os.environ.get("HEALING_COOLDOWN_SECONDS", "300"))
+        healing_max_hourly = int(os.environ.get("HEALING_MAX_ACTIONS_PER_HOUR", "3"))
+
+        raw_h_actions = os.environ.get("HEALING_ALLOWED_ACTIONS", "restart")
+        healing_allowed_actions = [a.strip().lower() for a in raw_h_actions.split(",") if a.strip()]
+
+        raw_h_exc_ns = os.environ.get("HEALING_EXCLUDED_NAMESPACES", "kube-system,monitoring,kubeguard")
+        healing_excluded_namespaces = [ns.strip() for ns in raw_h_exc_ns.split(",") if ns.strip()]
+
+        raw_h_exc_wl = os.environ.get("HEALING_EXCLUDED_WORKLOADS", "")
+        healing_excluded_workloads = [wl.strip() for wl in raw_h_exc_wl.split(",") if wl.strip()]
+
+        # 13. Database & HA config
+        database_backend = os.environ.get("DATABASE_BACKEND", "sqlite").strip().lower()
+        if database_backend not in {"sqlite", "postgresql"}:
+            raise ValueError(f"Invalid DATABASE_BACKEND '{database_backend}'. Must be 'sqlite' or 'postgresql'.")
+
+        database_host = os.environ.get("DATABASE_HOST", "localhost").strip()
+        database_port = int(os.environ.get("DATABASE_PORT", "5432"))
+        database_name = os.environ.get("DATABASE_NAME", "kubeguard").strip()
+        database_user = os.environ.get("DATABASE_USER", "postgres").strip()
+        database_password = os.environ.get("DATABASE_PASSWORD", "")
+        database_sslmode = os.environ.get("DATABASE_SSLMODE", "disable").strip()
+        database_pool_size = int(os.environ.get("DATABASE_POOL_SIZE", "5"))
+        database_max_overflow = int(os.environ.get("DATABASE_MAX_OVERFLOW", "10"))
+        replica_count = int(os.environ.get("REPLICA_COUNT", "1"))
+
+        # Startup Validation Rules
+        if database_backend == "sqlite" and replica_count > 1:
+            raise ValueError("PostgreSQL is required for multi-replica KubeGuard deployments (database.backend=sqlite with replicaCount > 1 is invalid).")
+
+        if database_backend == "postgresql" and not database_host:
+            raise ValueError("DATABASE_HOST must be provided when DATABASE_BACKEND=postgresql.")
+
+        # 14. Webhook config
+        raw_wh_enabled = os.environ.get("WEBHOOK_ENABLED", "false").strip().lower()
+        webhook_enabled = raw_wh_enabled in {"true", "1", "yes"}
+        webhook_url = os.environ.get("WEBHOOK_URL", "").strip()
+        webhook_method = os.environ.get("WEBHOOK_METHOD", "POST").upper()
+        webhook_headers = os.environ.get("WEBHOOK_HEADERS", "").strip()
+        webhook_timeout = float(os.environ.get("WEBHOOK_TIMEOUT_SECONDS", "10.0"))
+        webhook_secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+
+        # 15. ML Governance & Retraining config
+        raw_ml_retrain = os.environ.get("ML_RETRAINING_ENABLED", "false").strip().lower()
+        ml_retraining_enabled = raw_ml_retrain in {"true", "1", "yes"}
+
+        raw_ml_autopromote = os.environ.get("ML_AUTO_PROMOTION", "false").strip().lower()
+        ml_auto_promotion = raw_ml_autopromote in {"true", "1", "yes"}
+
+        raw_ml_req_eval = os.environ.get("ML_REQUIRE_EVALUATION", "true").strip().lower()
+        ml_require_evaluation = raw_ml_req_eval not in {"false", "0", "no"}
+
+        raw_ml_req_canary = os.environ.get("ML_REQUIRE_CANARY", "true").strip().lower()
+        ml_require_canary = raw_ml_req_canary not in {"false", "0", "no"}
+
+        ml_canary_duration = float(os.environ.get("ML_CANARY_DURATION_SECONDS", "300"))
+        ml_promotion_cooldown = float(os.environ.get("ML_PROMOTION_COOLDOWN_SECONDS", "60"))
+        ml_keep_versions = int(os.environ.get("ML_KEEP_VERSIONS", "5"))
+
+        # 16. Fleet Multi-Cluster config
+        raw_fleet_enabled = os.environ.get("FLEET_ENABLED", "false").strip().lower()
+        fleet_enabled = raw_fleet_enabled in {"true", "1", "yes"}
+        fleet_role = os.environ.get("FLEET_ROLE", "agent").strip().lower()
+        fleet_hub_url = os.environ.get("FLEET_HUB_URL", "").strip()
+        fleet_cluster_id = os.environ.get("FLEET_CLUSTER_ID", "").strip()
+        fleet_cluster_name = os.environ.get("FLEET_CLUSTER_NAME", "default-cluster").strip()
+        fleet_region = os.environ.get("FLEET_REGION", "ap-south-1").strip()
+        fleet_environment = os.environ.get("FLEET_ENVIRONMENT", "production").strip()
+        fleet_heartbeat_interval = float(os.environ.get("FLEET_HEARTBEAT_INTERVAL_SECONDS", "15.0"))
+        fleet_offline_timeout = float(os.environ.get("FLEET_OFFLINE_TIMEOUT_SECONDS", "60.0"))
+        fleet_sync_interval = float(os.environ.get("FLEET_SYNC_INTERVAL_SECONDS", "15.0"))
+        fleet_batch_size = int(os.environ.get("FLEET_BATCH_SIZE", "100"))
+        fleet_max_buffer = int(os.environ.get("FLEET_MAX_BUFFER_EVENTS", "10000"))
+        fleet_retry_initial = float(os.environ.get("FLEET_RETRY_INITIAL_DELAY_SECONDS", "1.0"))
+        fleet_retry_max = float(os.environ.get("FLEET_RETRY_MAX_DELAY_SECONDS", "60.0"))
+        fleet_auth_token = os.environ.get("FLEET_AUTH_TOKEN", "").strip()
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -162,6 +301,53 @@ class KubeGuardConfig:
             incident_retention_days=inc_retention,
             api_auth_enabled=api_auth_enabled,
             api_token=api_token,
+            healing_enabled=healing_enabled,
+            healing_dry_run=healing_dry_run,
+            healing_require_high_risk=healing_require_high_risk,
+            healing_min_incident_age_seconds=healing_min_age,
+            healing_cooldown_seconds=healing_cooldown,
+            healing_max_actions_per_hour=healing_max_hourly,
+            healing_allowed_actions=healing_allowed_actions,
+            healing_excluded_namespaces=healing_excluded_namespaces,
+            healing_excluded_workloads=healing_excluded_workloads,
+            webhook_enabled=webhook_enabled,
+            webhook_url=webhook_url,
+            webhook_method=webhook_method,
+            webhook_headers=webhook_headers,
+            webhook_timeout_seconds=webhook_timeout,
+            webhook_secret=webhook_secret,
+            database_backend=database_backend,
+            database_host=database_host,
+            database_port=database_port,
+            database_name=database_name,
+            database_user=database_user,
+            database_password=database_password,
+            database_sslmode=database_sslmode,
+            database_pool_size=database_pool_size,
+            database_max_overflow=database_max_overflow,
+            replica_count=replica_count,
+            ml_retraining_enabled=ml_retraining_enabled,
+            ml_auto_promotion=ml_auto_promotion,
+            ml_require_evaluation=ml_require_evaluation,
+            ml_require_canary=ml_require_canary,
+            ml_canary_duration_seconds=ml_canary_duration,
+            ml_promotion_cooldown_seconds=ml_promotion_cooldown,
+            ml_keep_versions=ml_keep_versions,
+            fleet_enabled=fleet_enabled,
+            fleet_role=fleet_role,
+            fleet_hub_url=fleet_hub_url,
+            fleet_cluster_id=fleet_cluster_id,
+            fleet_cluster_name=fleet_cluster_name,
+            fleet_region=fleet_region,
+            fleet_environment=fleet_environment,
+            fleet_heartbeat_interval_seconds=fleet_heartbeat_interval,
+            fleet_offline_timeout_seconds=fleet_offline_timeout,
+            fleet_sync_interval_seconds=fleet_sync_interval,
+            fleet_batch_size=fleet_batch_size,
+            fleet_max_buffer_events=fleet_max_buffer,
+            fleet_retry_initial_delay_seconds=fleet_retry_initial,
+            fleet_retry_max_delay_seconds=fleet_retry_max,
+            fleet_auth_token=fleet_auth_token,
         )
 
     def log_summary(self, target_logger: logging.Logger = logger) -> None:
@@ -171,7 +357,11 @@ class KubeGuardConfig:
         target_logger.info(f"  Alertmanager URL         : {self.alertmanager_url}")
         target_logger.info(f"  Monitoring Interval      : {self.monitor_interval_seconds}s")
         target_logger.info(f"  Monitoring Namespaces    : {','.join(self.monitor_namespaces)}")
-        target_logger.info(f"  Feature Store Path       : {self.feature_store_path}")
+        target_logger.info(f"  Database Backend         : {self.database_backend} (Replicas: {self.replica_count})")
+        if self.database_backend == "postgresql":
+            target_logger.info(f"  PostgreSQL Host/Port/DB  : {self.database_host}:{self.database_port}/{self.database_name}")
+        else:
+            target_logger.info(f"  Feature Store Path       : {self.feature_store_path}")
         target_logger.info(f"  Feature Retention Days   : {self.feature_retention_days} days")
         target_logger.info(f"  Model Path               : {self.model_path}")
         target_logger.info(f"  Minimum Training Samples : {self.min_training_samples}")
@@ -181,4 +371,6 @@ class KubeGuardConfig:
         target_logger.info(f"  Log Level / Format       : {self.log_level} / {self.log_format}")
         target_logger.info(f"  Worker Health Timeout    : {self.worker_health_timeout_seconds}s")
         target_logger.info(f"  API Auth Enabled         : {self.api_auth_enabled}")
+        target_logger.info(f"  Healing Enabled          : {self.healing_enabled} (Dry-Run: {self.healing_dry_run})")
+        target_logger.info(f"  Healing Cooldown / MaxHr : {self.healing_cooldown_seconds}s / {self.healing_max_actions_per_hour}")
 

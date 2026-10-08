@@ -1,0 +1,75 @@
+name: Auto-Healing E2E Validation
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-healing-test:
+    name: Kind E2E Auto-Healing Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r prediction-service/requirements.txt
+          pip install -e ./cli[dev]
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Set up Kind Cluster
+        uses: helm/kind-action@v1.9.0
+        with:
+          cluster_name: kubeguard-e2e
+          wait: 120s
+
+      - name: Build local Docker image
+        run: |
+          docker build -t kubeguard-prediction-service:0.1.6 -f prediction-service/Dockerfile .
+          kind load docker-image kubeguard-prediction-service:0.1.6 --name kubeguard-e2e
+
+      - name: Apply E2E Manifests & Deploy KubeGuard Helm
+        run: |
+          kubectl apply -f kubernetes/manifests/e2e-namespace.yaml
+          kubectl apply -f kubernetes/manifests/kubeguard-namespace.yaml
+          kubectl apply -f kubernetes/manifests/e2e-healing-test.yaml
+          helm upgrade --install kubeguard helm/kubeguard \
+            --namespace kubeguard \
+            --set healing.enabled=true \
+            --set healing.dryRun=true \
+            --set monitoring.namespaces=kubeguard-e2e \
+            --set image.repository=kubeguard-prediction-service \
+            --set image.tag=0.1.6 \
+            --set image.pullPolicy=Never
+
+      - name: Run E2E Test Suite
+        env:
+          FEATURE_STORE_PATH: ${{ runner.temp }}/kubeguard.db
+          MODEL_PATH: ${{ runner.temp }}/kubeguard-isolation-forest.joblib
+        run: |
+          pytest prediction-service/tests/test_auto_healing_e2e.py -v
+
+      - name: Collect Diagnostics on Failure
+        if: failure()
+        run: |
+          echo "=== Pod Status in All Namespaces ==="
+          kubectl get pods -A
+          echo "=== E2E Namespace Pod Details ==="
+          kubectl describe pod -n kubeguard-e2e
+          echo "=== KubeGuard Logs ==="
+          kubectl logs -n kubeguard -l app.kubernetes.io/name=kubeguard --tail=300 || true
