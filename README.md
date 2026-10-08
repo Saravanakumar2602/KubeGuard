@@ -326,6 +326,36 @@ database:
 > [!IMPORTANT]
 > Running multiple KubeGuard replicas (`replicaCount > 1`) with SQLite backend (`database.backend = sqlite`) is blocked at startup to prevent state divergence and duplicate auto-healing actions.
 
+---
+
+## Custom Webhook Remediation & Enterprise Observability (Phase 24)
+
+KubeGuard AI supports **Custom Webhook Remediation** (`WEBHOOK`), allowing external orchestrators (Argo Workflows, Ansible Automation Controller, ServiceNow, PagerDuty, or custom microservices) to handle complex remediation pipelines.
+
+### Key Capabilities
+- **Unified Pipeline**: Webhook remediation flows through the exact same policy evaluation, distributed locking, cooldown timers, rate limiting, verification, and timeline auditing as Kubernetes-native actions.
+- **HMAC SHA-256 Signatures**: Supports payload signing via `X-KubeGuard-Signature` header when `WEBHOOK_SECRET` is set.
+- **Enterprise Observability**: Exposes detailed Prometheus metrics (`kubeguard_webhook_requests_total`, `kubeguard_webhook_duration_seconds`, `kubeguard_db_lock_acquisition_duration_seconds`, `kubeguard_db_lock_conflicts_total`).
+- **Disabled by Default**: Webhooks are disabled by default (`webhook.enabled = false`, `allowedActions: "restart"`).
+
+### Enabling Webhook Remediation via Helm
+
+```yaml
+webhook:
+  enabled: true
+  url: "https://automation.internal/api/v1/remediate"
+  method: "POST"
+  headers: "X-Cluster-Env: production"
+  timeoutSeconds: 10
+  existingSecret: "kubeguard-webhook-secret"
+  secretKey: "webhook-secret"
+
+healing:
+  enabled: true
+  dryRun: false
+  allowedActions: "restart,rollout_restart,pod_evict,webhook"
+```
+
 
 
 KubeGuard uses GitHub Actions for continuous integration and automated releases.

@@ -57,6 +57,15 @@ class HealingVerifier:
                 pod_running_and_ready=pod_running_and_ready,
             )
 
+        if action == HealingAction.WEBHOOK:
+            return self.verify_webhook(
+                namespace=namespace,
+                pod=pod,
+                initial_risk_score=initial_risk_score,
+                latest_risk_score=latest_risk_score,
+                latest_risk_level=latest_risk_level,
+            )
+
         # Default RESTART_POD verification
         return self.verify_restart_pod(
             namespace=namespace,
@@ -183,3 +192,32 @@ class HealingVerifier:
             final_risk_score=latest_risk_score,
             action=HealingAction.POD_EVICT,
         )
+
+    def verify_webhook(
+        self,
+        namespace: str,
+        pod: str,
+        initial_risk_score: int,
+        latest_risk_score: int,
+        latest_risk_level: str,
+    ) -> VerificationResult:
+        """Verify custom webhook remediation recovery."""
+        if latest_risk_level != "HIGH" or latest_risk_score < initial_risk_score:
+            return VerificationResult(
+                recovered=True,
+                status="SUCCEEDED",
+                message=f"Custom webhook remediation recovered workload. Risk decreased from {initial_risk_score} to {latest_risk_score} ({latest_risk_level}).",
+                initial_risk_score=initial_risk_score,
+                final_risk_score=latest_risk_score,
+                action=HealingAction.WEBHOOK,
+            )
+
+        return VerificationResult(
+            recovered=False,
+            status="FAILED",
+            message=f"Workload risk remains HIGH ({latest_risk_score}) after webhook remediation.",
+            initial_risk_score=initial_risk_score,
+            final_risk_score=latest_risk_score,
+            action=HealingAction.WEBHOOK,
+        )
+

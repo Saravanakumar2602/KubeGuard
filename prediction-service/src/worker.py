@@ -92,6 +92,13 @@ class MonitoringWorker:
             cycle_failed = False
 
             try:
+                # 0. Synchronize active model version across replicas if updated
+                try:
+                    if hasattr(self.orchestrator, "sync_active_model"):
+                        self.orchestrator.sync_active_model()
+                except Exception as sync_err:
+                    logger.error(f"Error during worker model synchronization check: {sync_err}")
+
                 # 1. Ensure the detector is trained
                 if not self.orchestrator.detector.is_fitted:
                     logger.info("Model not yet trained. Triggering baseline model initialization...")

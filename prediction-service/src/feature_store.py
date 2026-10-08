@@ -52,6 +52,20 @@ class FeatureStore:
         except Exception:
             pass
 
+    @property
+    def db_path(self) -> str:
+        if hasattr(self.backend, "db_path"):
+            return getattr(self.backend, "db_path")
+        return ""
+
+    @contextmanager
+    def _connect(self):
+        if hasattr(self.backend, "_connect"):
+            with self.backend._connect() as conn:
+                yield conn
+        else:
+            yield None
+
 
     def save_feature(self, f: PodFeatures, timestamp: Optional[float] = None) -> bool:
         """Save a single PodFeatures observation to the configured DatabaseBackend."""

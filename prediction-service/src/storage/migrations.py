@@ -183,8 +183,53 @@ class MigrationManager:
                 feature_names TEXT
             );
             """
+        blob_type = "BLOB" if is_sqlite else "BYTEA"
+
+        v2_statements = [
+            f"""
+            CREATE TABLE IF NOT EXISTS model_versions (
+                id {pk_auto},
+                model_version INTEGER UNIQUE NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                feature_schema_version VARCHAR(50) NOT NULL,
+                algorithm VARCHAR(100) NOT NULL,
+                trained_at VARCHAR(100) NOT NULL,
+                trained_at_timestamp {real_type} NOT NULL,
+                training_sample_count INTEGER NOT NULL,
+                model_source VARCHAR(100) NOT NULL,
+                contamination {real_type},
+                random_state INTEGER,
+                feature_names TEXT,
+                artifact_checksum VARCHAR(128),
+                artifact_size INTEGER,
+                artifact_path TEXT,
+                created_at {real_type} NOT NULL,
+                updated_at {real_type} NOT NULL
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_mv_status ON model_versions (status);",
+            "CREATE INDEX IF NOT EXISTS idx_mv_ver ON model_versions (model_version);",
+
+            f"""
+            CREATE TABLE IF NOT EXISTS active_model (
+                id INTEGER PRIMARY KEY,
+                model_version INTEGER NOT NULL,
+                promoted_at {real_type} NOT NULL,
+                promoted_by VARCHAR(255) NOT NULL
+            );
+            """,
+
+            f"""
+            CREATE TABLE IF NOT EXISTS model_artifacts (
+                model_version INTEGER PRIMARY KEY,
+                checksum VARCHAR(128) NOT NULL,
+                artifact_data {blob_type},
+                created_at {real_type} NOT NULL
+            );
+            """
         ]
 
         return [
             (1, "Initial KubeGuard HA Schema V1", v1_statements),
+            (2, "Centralized Model Registry & Artifact Store V2", v2_statements),
         ]

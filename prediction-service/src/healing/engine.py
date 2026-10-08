@@ -116,6 +116,9 @@ class HealingEngine:
             active_attempt_running=active_running,
             recommendation=recommendation,
             requested_action=requested_action,
+            workload=workload,
+            target_kind=target_kind,
+            preferred_action=preferred_action,
         )
 
         attempt_id = f"heal-{uuid.uuid4().hex[:8]}"
@@ -227,7 +230,7 @@ class HealingEngine:
                 )
 
             start_time = time.time()
-            kubeguard_healing_attempts_total.labels(action=action_val, namespace=namespace).inc()
+            kubeguard_healing_attempts_total.labels(action=action_val, status="EXECUTING", namespace=namespace).inc()
 
             # Dispatch execution
             if decision.action == HealingAction.ROLLOUT_RESTART:
@@ -236,6 +239,19 @@ class HealingEngine:
             elif decision.action == HealingAction.POD_EVICT:
                 respect_pdb = getattr(self.config, "healing_pod_evict_respect_pdb", True)
                 action_res = self.executor.evict_pod(namespace=namespace, pod_name=pod, respect_pdb=respect_pdb)
+            elif decision.action == HealingAction.WEBHOOK:
+                action_res = self.executor.execute_webhook(
+                    url=self.config.webhook_url,
+                    namespace=namespace,
+                    pod=pod,
+                    incident_id=incident_id,
+                    risk_level=risk_level,
+                    risk_score=risk_score,
+                    method=self.config.webhook_method,
+                    timeout=self.config.webhook_timeout_seconds,
+                    secret=self.config.webhook_secret,
+                    custom_headers=self.config.webhook_headers,
+                )
             else:
                 action_res = self.executor.restart_pod(namespace=namespace, pod_name=pod)
 
@@ -251,7 +267,10 @@ class HealingEngine:
             if not is_success:
                 kubeguard_healing_failures_total.labels(action=action_val, namespace=namespace).inc()
                 attempt_record["status"] = "BLOCKED" if is_pdb_blocked else "FAILED"
-                attempt_record["error_message"] = err_msg or "Remediation action failed."
+                if is_pdb_blocked and isinstance(action_res, ActionResult):
+                    attempt_record["error_message"] = f"{action_res.message}: {err_msg}"
+                else:
+                    attempt_record["error_message"] = err_msg or "Remediation action failed."
                 attempt_record["verification_result"] = "Execution failed."
                 if incident_store and hasattr(incident_store, "add_timeline_event"):
                     incident_store.add_timeline_event(

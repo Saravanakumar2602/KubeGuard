@@ -15,6 +15,7 @@ from kubeguard_cli.commands import (
     incidents as incidents_cmd,
     uninstall as uninstall_cmd,
     healing as healing_cmd,
+    model as model_cmd,
 )
 
 
@@ -90,6 +91,7 @@ app.command("alerts")(alerts_cmd.alerts)
 app.command("incidents")(incidents_cmd.incidents)
 app.command("uninstall")(uninstall_cmd.uninstall)
 app.add_typer(healing_cmd.healing_app, name="healing")
+app.add_typer(model_cmd.model_app, name="model")
 
 
 

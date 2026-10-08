@@ -35,6 +35,9 @@ from metrics import (
     update_pod_metrics,
     kubeguard_pod_predictions_total,
     kubeguard_prediction_duration_seconds,
+    kubeguard_model_sync_total,
+    kubeguard_model_sync_failures_total,
+    kubeguard_model_artifact_verification_failures_total,
 )
 from feature_store import FeatureStore
 from model_store import ModelStore
@@ -129,8 +132,42 @@ class PredictionOrchestrator:
         self.model_retrain_interval_seconds = self.config.model_retrain_interval_seconds
         self.last_retrain_time = 0.0
 
+        self.last_retrain_time = 0.0
+
+    def sync_active_model(self) -> bool:
+        """Check ModelRegistry for newer ACTIVE model version and synchronize in-memory detector."""
+        try:
+            active_rec = self.model_store.registry.get_active_model()
+            if not active_rec:
+                return False
+
+            if active_rec.model_version != self.detector.model_version:
+                logger.info(
+                    f"Model synchronization: Detected active version v{active_rec.model_version} "
+                    f"in registry (In-memory: v{self.detector.model_version}). Synchronizing..."
+                )
+                model_obj, meta = self.model_store.load_model()
+                if model_obj and meta:
+                    self.detector.set_fitted_model(model_obj, meta)
+                    kubeguard_model_sync_total.inc()
+                    logger.info(f"Successfully synchronized in-memory model to active version v{active_rec.model_version}.")
+                    return True
+                else:
+                    kubeguard_model_sync_failures_total.inc()
+                    logger.error(f"Failed to load active model v{active_rec.model_version} during synchronization.")
+                    return False
+            return True
+        except Exception as e:
+            kubeguard_model_sync_failures_total.inc()
+            logger.error(f"Error during active model synchronization check: {e}")
+            return False
+
     def initialize_model(self) -> bool:
-        """Initialize Isolation Forest detector from disk artifact, real history, or bootstrap fallback."""
+        """Initialize Isolation Forest detector from registry, disk artifact, real history, or bootstrap fallback."""
+        # 0. Check if active model exists in registry and load/sync it
+        if self.sync_active_model():
+            return True
+
         # 1. Try loading persisted model artifact from disk
         if self.model_store.exists():
             model_obj, meta = self.model_store.load_model()
@@ -513,6 +550,42 @@ def model_info():
         training_samples=orchestrator.detector.training_sample_count,
         feature_count=11,
     )
+
+
+@app.get("/model/active", summary="Get detailed active model version record", dependencies=[Depends(verify_api_token)])
+def model_active():
+    """Retrieve detailed ModelVersionRecord for the currently ACTIVE model version."""
+    active = orchestrator.model_store.registry.get_active_model()
+    if not active:
+        raise HTTPException(status_code=404, detail="No active model version currently registered.")
+    return active.to_dict()
+
+
+@app.get("/model/history", summary="Query model version history", dependencies=[Depends(verify_api_token)])
+def model_history(limit: int = 50):
+    """Retrieve model version history records ordered by model_version descending."""
+    models = orchestrator.model_store.registry.list_models(limit=min(max(limit, 1), 200))
+    return [m.to_dict() for m in models]
+
+
+@app.post("/model/{version}/activate", summary="Promote a specific model version to ACTIVE", dependencies=[Depends(verify_api_token)])
+def activate_model_version(version: int):
+    """Promote specified model version to ACTIVE state across all replicas."""
+    success = orchestrator.model_store.registry.promote_model(version, promoted_by="api")
+    if not success:
+        raise HTTPException(status_code=400, detail=f"Failed to promote model version v{version} to ACTIVE.")
+    orchestrator.sync_active_model()
+    return {"status": "success", "message": f"Promoted model version v{version} to ACTIVE.", "active_version": version}
+
+
+@app.post("/model/rollback", summary="Rollback active model to previous valid version", dependencies=[Depends(verify_api_token)])
+def rollback_model_version(target_version: int | None = None):
+    """Rollback active model to previous valid model version or target_version."""
+    active_ver = orchestrator.model_store.registry.rollback_model(target_version=target_version, operator="api")
+    if active_ver is None:
+        raise HTTPException(status_code=400, detail="Rollback failed. No valid target model version found.")
+    orchestrator.sync_active_model()
+    return {"status": "success", "message": f"Rolled back active model to version v{active_ver}.", "active_version": active_ver}
 
 
 

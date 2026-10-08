@@ -33,23 +33,49 @@ class ActionSelector:
 
     def select_action(
         self,
-        pod: str,
+        pod: str = "",
         recommendation: str = "",
         allowed_actions: Optional[List[str]] = None,
         requested_action: Optional[HealingAction] = None,
+        risk_level: str = "",
+        workload: str = "",
+        target_kind: str = "",
+        preferred_action: str = "",
+        **kwargs,
     ) -> HealingAction:
-        if requested_action and requested_action != HealingAction.NONE:
-            return requested_action
-
         allowed = [a.lower().strip() for a in (allowed_actions or ["restart"])]
+
+        if requested_action and requested_action != HealingAction.NONE:
+            req_val = requested_action.value.lower() if isinstance(requested_action, HealingAction) else str(requested_action).lower()
+            if req_val in allowed:
+                return requested_action
+            return HealingAction.NONE
+
+        pref = (preferred_action or kwargs.get("preferred_action", "")).lower()
+        if pref:
+            if ("evict" in pref or "pod_evict" in pref) and ("pod_evict" in allowed or "podevict" in allowed or "evict" in allowed):
+                return HealingAction.POD_EVICT
+            if ("rollout" in pref or "rollout_restart" in pref) and ("rollout_restart" in allowed or "rolloutrestart" in allowed):
+                return HealingAction.ROLLOUT_RESTART
+            if ("restart" in pref) and ("restart" in allowed):
+                return HealingAction.RESTART_POD
+            if ("webhook" in pref) and ("webhook" in allowed):
+                return HealingAction.WEBHOOK
 
         rec_lower = (recommendation or "").lower()
 
-        if ("rollout_restart" in allowed or "rolloutrestart" in allowed) and ("rollout" in rec_lower or "deployment" in rec_lower):
+        if ("rollout_restart" in allowed or "rolloutrestart" in allowed) and (
+            "rollout" in rec_lower or "deployment" in rec_lower or target_kind.lower() == "deployment"
+        ):
             return HealingAction.ROLLOUT_RESTART
 
-        if ("pod_evict" in allowed or "podevict" in allowed or "evict" in allowed) and "evict" in rec_lower:
+        if ("pod_evict" in allowed or "podevict" in allowed or "evict" in allowed) and (
+            "evict" in rec_lower or target_kind.lower() in ("podevict", "pod_evict")
+        ):
             return HealingAction.POD_EVICT
+
+        if ("webhook" in allowed) and ("webhook" in rec_lower or "http" in rec_lower or target_kind.lower() == "webhook"):
+            return HealingAction.WEBHOOK
 
         if "restart" in allowed:
             return HealingAction.RESTART_POD
@@ -59,6 +85,9 @@ class ActionSelector:
 
         if "pod_evict" in allowed or "podevict" in allowed or "evict" in allowed:
             return HealingAction.POD_EVICT
+
+        if "webhook" in allowed:
+            return HealingAction.WEBHOOK
 
         return HealingAction.NONE
 
@@ -83,6 +112,10 @@ class HealingPolicy:
         active_attempt_running: bool = False,
         recommendation: str = "",
         requested_action: Optional[HealingAction] = None,
+        workload: str = "",
+        target_kind: str = "",
+        preferred_action: str = "",
+        **kwargs,
     ) -> PolicyDecision:
         """Evaluate 10 safety conditions to determine if healing is allowed."""
 
@@ -165,6 +198,9 @@ class HealingPolicy:
             recommendation=recommendation,
             allowed_actions=self.config.healing_allowed_actions,
             requested_action=requested_action,
+            workload=workload,
+            target_kind=target_kind,
+            preferred_action=preferred_action,
         )
 
         if selected_action == HealingAction.NONE:
@@ -172,6 +208,19 @@ class HealingPolicy:
                 allowed=False,
                 action=HealingAction.NONE,
                 reason="No configured action in allowedActions configuration list is valid.",
+                dry_run=self.config.healing_dry_run,
+                incident_id=incident_id,
+                namespace=namespace,
+                pod=pod,
+                risk_level=risk_level,
+                risk_score=risk_score,
+            )
+
+        if selected_action == HealingAction.WEBHOOK and not self.config.webhook_enabled:
+            return PolicyDecision(
+                allowed=False,
+                action=HealingAction.NONE,
+                reason="Custom Webhook remediation is not enabled in configuration (webhook_enabled=false).",
                 dry_run=self.config.healing_dry_run,
                 incident_id=incident_id,
                 namespace=namespace,

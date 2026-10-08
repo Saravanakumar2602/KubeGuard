@@ -38,6 +38,11 @@ data:
   DATABASE_POOL_SIZE: {{ .Values.database.postgresql.poolSize | quote }}
   DATABASE_MAX_OVERFLOW: {{ .Values.database.postgresql.maxOverflow | quote }}
   REPLICA_COUNT: {{ .Values.replicaCount | quote }}
+  WEBHOOK_ENABLED: {{ if and .Values.webhook .Values.webhook.enabled }}"true"{{ else }}"false"{{ end }}
+  WEBHOOK_URL: {{ if .Values.webhook }}{{ .Values.webhook.url | quote }}{{ else }}""{{ end }}
+  WEBHOOK_METHOD: {{ if .Values.webhook }}{{ .Values.webhook.method | quote }}{{ else }}"POST"{{ end }}
+  WEBHOOK_HEADERS: {{ if .Values.webhook }}{{ .Values.webhook.headers | quote }}{{ else }}""{{ end }}
+  WEBHOOK_TIMEOUT_SECONDS: {{ if .Values.webhook }}{{ .Values.webhook.timeoutSeconds | quote }}{{ else }}"10"{{ end }}
 
 
 

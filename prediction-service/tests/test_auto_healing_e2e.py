@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import MagicMock, patch, Mock
 
 from config import KubeGuardConfig
-from healing.actions import HealingAction
+from healing.actions import HealingAction, ActionResult
 from healing.policy import HealingPolicy, PolicyDecision
 from healing.executor import K8sExecutor
 from healing.verifier import HealingVerifier, VerificationResult
@@ -541,8 +541,15 @@ class TestAutoHealingE2ESuite(unittest.TestCase):
         """Test that unhealthy workload triggering remediation is stopped by cooldown after 1 attempt."""
         self.config.healing_enabled = True
         self.config.healing_dry_run = False
-        self.config.healing_cooldown_seconds = 300
-        self.k8s_executor.restart_pod.return_value = True
+        self.k8s_executor.restart_pod.return_value = ActionResult(
+            success=False,
+            action=HealingAction.RESTART_POD,
+            namespace="kubeguard-e2e",
+            target_name="unhealthy-pod-1",
+            target_kind="Pod",
+            message="Remediation failed",
+            error_message="Pod failed to restart",
+        )
         self.verifier.verify_recovery.return_value = VerificationResult(
             recovered=False,
             status="FAILED",

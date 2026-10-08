@@ -198,6 +198,41 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: REPLICA_COUNT
+        - name: WEBHOOK_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: WEBHOOK_ENABLED
+        - name: WEBHOOK_URL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: WEBHOOK_URL
+        - name: WEBHOOK_METHOD
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: WEBHOOK_METHOD
+        - name: WEBHOOK_HEADERS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: WEBHOOK_HEADERS
+        - name: WEBHOOK_TIMEOUT_SECONDS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: WEBHOOK_TIMEOUT_SECONDS
+        {{- if and .Values.webhook .Values.webhook.existingSecret }}
+        - name: WEBHOOK_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.webhook.existingSecret }}
+              key: {{ .Values.webhook.secretKey | default "webhook-secret" }}
+        {{- else if and .Values.webhook .Values.webhook.secret }}
+        - name: WEBHOOK_SECRET
+          value: {{ .Values.webhook.secret | quote }}
+        {{- end }}
         {{- if and .Values.database (eq .Values.database.backend "postgresql") .Values.database.postgresql.existingSecret }}
         - name: DATABASE_PASSWORD
           valueFrom:

@@ -194,3 +194,122 @@ class K8sExecutor:
                 error_message=err_str,
                 metadata={"pdb_blocked": is_pdb},
             )
+
+    def execute_webhook(
+        self,
+        url: str,
+        namespace: str,
+        pod: str,
+        incident_id: str = "",
+        risk_level: str = "",
+        risk_score: int = 0,
+        method: str = "POST",
+        timeout: float = 10.0,
+        secret: str = "",
+        custom_headers: str = "",
+    ) -> ActionResult:
+        """Execute a custom remediation webhook HTTP call with HMAC signature and templating."""
+        import json
+        import hmac
+        import hashlib
+        import requests
+
+        if not url:
+            return ActionResult(
+                success=False,
+                action=HealingAction.WEBHOOK,
+                namespace=namespace,
+                target_name=pod or "webhook",
+                target_kind="Webhook",
+                message="Webhook URL not configured",
+                error_message="Missing WEBHOOK_URL",
+            )
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        workload = pod.split("-")[0] if pod else "workload"
+
+        payload_dict = {
+            "event": "kubeguard.remediation.webhook",
+            "incident_id": incident_id,
+            "namespace": namespace,
+            "pod": pod,
+            "workload": workload,
+            "risk_level": risk_level,
+            "risk_score": risk_score,
+            "timestamp": now_iso,
+        }
+        body_bytes = json.dumps(payload_dict).encode("utf-8")
+
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "KubeGuard-AutoHealing/0.1.6",
+        }
+
+        # Parse custom headers
+        if custom_headers:
+            for item in custom_headers.split(","):
+                if ":" in item:
+                    k, v = item.split(":", 1)
+                    headers[k.strip()] = v.strip()
+
+        # Add HMAC signature if secret is provided
+        if secret:
+            sig = hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+            headers["X-KubeGuard-Signature"] = f"sha256={sig}"
+
+        import time
+        start_time = time.time()
+        try:
+            from metrics import kubeguard_webhook_requests_total, kubeguard_webhook_duration_seconds
+        except Exception:
+            kubeguard_webhook_requests_total = None
+            kubeguard_webhook_duration_seconds = None
+
+        try:
+            logger.info(f"Dispatching Webhook {method} request to '{url}' for incident '{incident_id}'.")
+            resp = requests.request(
+                method=method.upper(),
+                url=url,
+                data=body_bytes,
+                headers=headers,
+                timeout=timeout,
+            )
+            duration = time.time() - start_time
+            if kubeguard_webhook_duration_seconds:
+                kubeguard_webhook_duration_seconds.observe(duration)
+            if kubeguard_webhook_requests_total:
+                kubeguard_webhook_requests_total.labels(status_code=str(resp.status_code)).inc()
+
+            success = 200 <= resp.status_code < 300
+            msg = f"Webhook returned HTTP {resp.status_code}"
+
+            return ActionResult(
+                success=success,
+                action=HealingAction.WEBHOOK,
+                namespace=namespace,
+                target_name=pod or workload,
+                target_kind="Webhook",
+                message=msg,
+                error_message="" if success else f"HTTP {resp.status_code}: {resp.text[:200]}",
+                metadata={"status_code": resp.status_code, "url": url},
+            )
+
+        except Exception as e:
+            duration = time.time() - start_time
+            if kubeguard_webhook_duration_seconds:
+                kubeguard_webhook_duration_seconds.observe(duration)
+            if kubeguard_webhook_requests_total:
+                kubeguard_webhook_requests_total.labels(status_code="error").inc()
+
+            logger.error(f"Error executing webhook request to '{url}': {e}")
+            return ActionResult(
+                success=False,
+                action=HealingAction.WEBHOOK,
+                namespace=namespace,
+                target_name=pod or workload,
+                target_kind="Webhook",
+                message=f"Webhook request failed: {e}",
+                error_message=str(e),
+                metadata={"url": url},
+            )
+

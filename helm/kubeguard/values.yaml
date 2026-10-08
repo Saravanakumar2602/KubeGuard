@@ -115,3 +115,13 @@ database:
     poolSize: 5
     maxOverflow: 10
 
+webhook:
+  enabled: false
+  url: ""
+  method: "POST"
+  headers: ""
+  timeoutSeconds: 10
+  secret: ""
+  existingSecret: ""
+  secretKey: "webhook-secret"
+

@@ -40,6 +40,14 @@ class IncidentStore:
 
         MigrationManager(self.backend).initialize_schema()
 
+    @contextmanager
+    def _connect(self):
+        if hasattr(self.backend, "_connect"):
+            with self.backend._connect() as conn:
+                yield conn
+        else:
+            yield None
+
     def create_incident(self, incident: Incident) -> Incident:
         """Create and store a new Incident record with signals, timeline events, and alerts."""
         now = time.time()

@@ -113,6 +113,18 @@ kubeguard_model_info = Gauge(
     "Active Isolation Forest model state and provenance",
     ["source", "version"]
 )
+kubeguard_model_sync_total = Counter(
+    "kubeguard_model_sync_total",
+    "Total model synchronization events across replicas"
+)
+kubeguard_model_sync_failures_total = Counter(
+    "kubeguard_model_sync_failures_total",
+    "Total model synchronization failures across replicas"
+)
+kubeguard_model_artifact_verification_failures_total = Counter(
+    "kubeguard_model_artifact_verification_failures_total",
+    "Total model artifact SHA-256 checksum verification failures"
+)
 
 # Worker Health & Timestamps
 kubeguard_worker_last_success_timestamp = Gauge(
@@ -181,6 +193,27 @@ kubeguard_healing_enabled = Gauge(
 kubeguard_healing_dry_run = Gauge(
     "kubeguard_healing_dry_run",
     "Auto-healing dry-run mode flag (1 = dry-run, 0 = active execution)"
+)
+
+# Webhook Remediation Metrics (Phase 24)
+kubeguard_webhook_requests_total = Counter(
+    "kubeguard_webhook_requests_total",
+    "Total webhook remediation HTTP requests issued",
+    ["status_code"]
+)
+kubeguard_webhook_duration_seconds = Histogram(
+    "kubeguard_webhook_duration_seconds",
+    "Webhook remediation HTTP response duration in seconds"
+)
+
+# Centralized DB & Lock Observability Metrics (Phase 24)
+kubeguard_db_lock_acquisition_duration_seconds = Histogram(
+    "kubeguard_db_lock_acquisition_duration_seconds",
+    "Duration of distributed lock acquisition in seconds"
+)
+kubeguard_db_lock_conflicts_total = Counter(
+    "kubeguard_db_lock_conflicts_total",
+    "Total distributed lock acquisition conflict events"
 )
 
 

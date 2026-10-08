@@ -55,6 +55,12 @@ class KubeGuardConfig:
     )
     healing_excluded_workloads: List[str] = field(default_factory=list)
     healing_pod_evict_respect_pdb: bool = True
+    webhook_enabled: bool = False
+    webhook_url: str = ""
+    webhook_method: str = "POST"
+    webhook_headers: str = ""
+    webhook_timeout_seconds: float = 10.0
+    webhook_secret: str = ""
     database_backend: str = "sqlite"
     database_host: str = "localhost"
     database_port: int = 5432
@@ -210,6 +216,15 @@ class KubeGuardConfig:
         if database_backend == "postgresql" and not database_host:
             raise ValueError("DATABASE_HOST must be provided when DATABASE_BACKEND=postgresql.")
 
+        # 14. Webhook config
+        raw_wh_enabled = os.environ.get("WEBHOOK_ENABLED", "false").strip().lower()
+        webhook_enabled = raw_wh_enabled in {"true", "1", "yes"}
+        webhook_url = os.environ.get("WEBHOOK_URL", "").strip()
+        webhook_method = os.environ.get("WEBHOOK_METHOD", "POST").upper()
+        webhook_headers = os.environ.get("WEBHOOK_HEADERS", "").strip()
+        webhook_timeout = float(os.environ.get("WEBHOOK_TIMEOUT_SECONDS", "10.0"))
+        webhook_secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -238,6 +253,12 @@ class KubeGuardConfig:
             healing_allowed_actions=healing_allowed_actions,
             healing_excluded_namespaces=healing_excluded_namespaces,
             healing_excluded_workloads=healing_excluded_workloads,
+            webhook_enabled=webhook_enabled,
+            webhook_url=webhook_url,
+            webhook_method=webhook_method,
+            webhook_headers=webhook_headers,
+            webhook_timeout_seconds=webhook_timeout,
+            webhook_secret=webhook_secret,
             database_backend=database_backend,
             database_host=database_host,
             database_port=database_port,

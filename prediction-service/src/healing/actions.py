@@ -13,6 +13,7 @@ class HealingAction(str, Enum):
     RESTART_POD = "restart"
     ROLLOUT_RESTART = "rollout_restart"
     POD_EVICT = "pod_evict"
+    WEBHOOK = "webhook"
     NONE = "none"
 
     @classmethod
@@ -36,3 +37,6 @@ class ActionResult:
     message: str
     error_message: str = ""
     metadata: Optional[Dict[str, Any]] = None
+
+    def __bool__(self) -> bool:
+        return self.success

@@ -91,8 +91,15 @@ class SQLiteBackend(DatabaseBackend):
 
     def acquire_lock(self, lock_key: str, owner_id: str, ttl_seconds: float = 60.0) -> bool:
         """Acquire lock in SQLite via atomic query on healing_locks table."""
-        now = time.time()
+        start_t = time.time()
+        now = start_t
         expires = now + ttl_seconds
+        try:
+            from metrics import kubeguard_db_lock_acquisition_duration_seconds, kubeguard_db_lock_conflicts_total
+        except Exception:
+            kubeguard_db_lock_acquisition_duration_seconds = None
+            kubeguard_db_lock_conflicts_total = None
+
         with self._lock:
             with self._connect() as conn:
                 cursor = conn.cursor()
@@ -118,9 +125,15 @@ class SQLiteBackend(DatabaseBackend):
                         (lock_key, owner_id, now, expires),
                     )
                     conn.commit()
+                    if kubeguard_db_lock_acquisition_duration_seconds:
+                        kubeguard_db_lock_acquisition_duration_seconds.observe(time.time() - start_t)
                     return True
                 except sqlite3.IntegrityError:
                     conn.commit()
+                    if kubeguard_db_lock_acquisition_duration_seconds:
+                        kubeguard_db_lock_acquisition_duration_seconds.observe(time.time() - start_t)
+                    if kubeguard_db_lock_conflicts_total:
+                        kubeguard_db_lock_conflicts_total.inc()
                     return False
 
     def release_lock(self, lock_key: str, owner_id: str) -> bool:
