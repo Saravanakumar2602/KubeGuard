@@ -1,4 +1,4 @@
-.PHONY: test cli-test helm-lint helm-template docker-build
+.PHONY: test cli-test helm-lint helm-template docker-build e2e-up e2e-test e2e-down
 
 test:
 	pytest prediction-service/tests/ -v
@@ -15,3 +15,11 @@ helm-template:
 docker-build:
 	docker build -t kubeguard-prediction-service:0.1.6 -f prediction-service/Dockerfile .
 
+e2e-up:
+	python scripts/run_e2e.py --up-only
+
+e2e-test:
+	python scripts/run_e2e.py
+
+e2e-down:
+	python scripts/run_e2e.py --down-only
