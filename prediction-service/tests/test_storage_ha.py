@@ -69,6 +69,20 @@ class TestDatabaseBackends(unittest.TestCase):
         converted = pg._convert_query("SELECT * FROM test WHERE a = ? AND b = ?")
         self.assertEqual(converted, "SELECT * FROM test WHERE a = %s AND b = %s")
 
+    def test_sqlite_file_permission_resilience(self):
+        """Verify SQLiteBackend initializes cleanly and handles existing database files."""
+        self.assertTrue(os.path.exists(self.db_path))
+        backend = SQLiteBackend(db_path=self.db_path)
+        self.assertTrue(backend.is_healthy())
+
+    def test_sqlite_permission_error_raised_when_unwritable(self):
+        """Verify SQLiteBackend raises PermissionError when database file is unwritable."""
+        with patch("os.access") as mock_access:
+            mock_access.return_value = False
+            with self.assertRaises(PermissionError) as ctx:
+                SQLiteBackend(db_path=self.db_path)
+            self.assertIn("is not writable", str(ctx.exception))
+
     def test_migration_manager(self):
         migrator = MigrationManager(self.sqlite)
         migrator.initialize_schema()

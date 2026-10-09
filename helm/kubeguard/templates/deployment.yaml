@@ -22,6 +22,34 @@ spec:
         runAsUser: {{ .Values.podSecurityContext.runAsUser }}
         runAsGroup: {{ .Values.podSecurityContext.runAsGroup }}
         fsGroup: {{ .Values.podSecurityContext.fsGroup }}
+      {{- if .Values.persistence.enabled }}
+      initContainers:
+      - name: init-volume-permissions
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command:
+        - sh
+        - -e
+        - -c
+        - |
+          if [ -d /data ]; then
+            chown -R 10001:10001 /data
+            chmod 775 /data
+            find /data -type f -exec chmod 664 {} +
+          fi
+        securityContext:
+          runAsUser: 0
+          runAsNonRoot: false
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+            add:
+            - CHOWN
+            - FOWNER
+        volumeMounts:
+        - name: data-volume
+          mountPath: /data
       {{- end }}
       containers:
       - name: prediction-service
