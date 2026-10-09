@@ -28,6 +28,13 @@ spec:
         {{- if and .Values.securityContext .Values.securityContext.enabled }}
         securityContext:
           allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
+          {{- if hasKey .Values.securityContext "readOnlyRootFilesystem" }}
+          readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+          {{- end }}
+          {{- if .Values.securityContext.seccompProfile }}
+          seccompProfile:
+            {{- toYaml .Values.securityContext.seccompProfile | nindent 12 }}
+          {{- end }}
           capabilities:
             drop:
             {{- toYaml .Values.securityContext.capabilities.drop | nindent 14 }}

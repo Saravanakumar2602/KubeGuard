@@ -533,6 +533,7 @@ app = FastAPI(
 # -------------------------------------------------------------
 # Authentication Dependency
 # -------------------------------------------------------------
+import secrets
 from fastapi import Security, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -542,16 +543,17 @@ bearer_scheme = HTTPBearer(auto_error=False)
 def verify_api_token(
     credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
 ) -> None:
-    """Verify Bearer or X-API-Token against config if authentication is enabled."""
+    """Verify Bearer or X-API-Token against config using constant-time comparison if auth is enabled."""
     if not config.api_auth_enabled:
         return
     token = credentials.credentials if credentials else None
-    if not token or token != config.api_token:
+    if not token or not secrets.compare_digest(token, config.api_token):
         raise HTTPException(
             status_code=401,
             detail="Invalid or missing API authentication token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
 
 
 # -------------------------------------------------------------

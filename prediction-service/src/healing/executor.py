@@ -195,6 +195,22 @@ class K8sExecutor:
                 metadata={"pdb_blocked": is_pdb},
             )
 
+    @staticmethod
+    def verify_webhook_signature(body_bytes: bytes, signature_header: str, secret: str) -> bool:
+        """Verify HMAC SHA-256 signature header using constant-time comparison."""
+        import hmac
+        import hashlib
+        import secrets
+
+        if not secret or not signature_header:
+            return False
+
+        if signature_header.startswith("sha256="):
+            signature_header = signature_header[7:]
+
+        expected_sig = hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+        return secrets.compare_digest(signature_header, expected_sig)
+
     def execute_webhook(
         self,
         url: str,
@@ -208,11 +224,12 @@ class K8sExecutor:
         secret: str = "",
         custom_headers: str = "",
     ) -> ActionResult:
-        """Execute a custom remediation webhook HTTP call with HMAC signature and templating."""
+        """Execute a custom remediation webhook HTTP call with HMAC signature, URL validation, and SSRF safeguards."""
         import json
         import hmac
         import hashlib
         import requests
+        from urllib.parse import urlparse
 
         if not url:
             return ActionResult(
@@ -223,6 +240,43 @@ class K8sExecutor:
                 target_kind="Webhook",
                 message="Webhook URL not configured",
                 error_message="Missing WEBHOOK_URL",
+            )
+
+        # 1. URL Scheme & Credentials Validation
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"}:
+            return ActionResult(
+                success=False,
+                action=HealingAction.WEBHOOK,
+                namespace=namespace,
+                target_name=pod or "webhook",
+                target_kind="Webhook",
+                message="Invalid webhook URL scheme",
+                error_message=f"Unsupported scheme '{parsed.scheme}'. Must be http or https.",
+            )
+
+        if parsed.username or parsed.password:
+            return ActionResult(
+                success=False,
+                action=HealingAction.WEBHOOK,
+                namespace=namespace,
+                target_name=pod or "webhook",
+                target_kind="Webhook",
+                message="Embedded credentials rejected",
+                error_message="Webhook URL must not contain embedded username/password.",
+            )
+
+        # 2. Basic SSRF Cloud Metadata Guard
+        hostname = (parsed.hostname or "").lower()
+        if hostname in {"169.254.169.254", "metadata.google.internal", "169.254.169.253"}:
+            return ActionResult(
+                success=False,
+                action=HealingAction.WEBHOOK,
+                namespace=namespace,
+                target_name=pod or "webhook",
+                target_kind="Webhook",
+                message="Cloud metadata endpoint blocked",
+                error_message=f"Destination '{hostname}' is a restricted metadata address.",
             )
 
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -256,6 +310,7 @@ class K8sExecutor:
         if secret:
             sig = hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
             headers["X-KubeGuard-Signature"] = f"sha256={sig}"
+
 
         import time
         start_time = time.time()

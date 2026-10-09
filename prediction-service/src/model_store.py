@@ -36,8 +36,12 @@ from storage.artifact_store import ModelArtifactStore, LocalArtifactStore, Datab
 from model_registry import ModelRegistry, ModelState, CURRENT_FEATURE_SCHEMA_VERSION
 
 
+MAX_MODEL_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB maximum model artifact payload size
+
+
 class ModelStore:
     """Manages model artifact serialization, loading, registry metadata tracking, and checksum verification."""
+
 
     def __init__(
         self,
@@ -190,6 +194,12 @@ class ModelStore:
                     logger.error(f"Active model version v{ver} binary artifact missing in artifact store.")
                     kubeguard_model_load_total.labels(result="missing").inc()
                     return None, None
+
+                if len(payload_bytes) > MAX_MODEL_SIZE_BYTES:
+                    logger.error(f"Active model version v{ver} payload size ({len(payload_bytes)} bytes) exceeds maximum limit ({MAX_MODEL_SIZE_BYTES} bytes). Refusing to load.")
+                    kubeguard_model_load_total.labels(result="failure").inc()
+                    return None, None
+
 
                 # 3. Deserialize and validate schema
                 try:

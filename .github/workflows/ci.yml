@@ -81,3 +81,34 @@ jobs:
           file: prediction-service/Dockerfile
           push: false
           tags: kubeguard-prediction-service:test
+
+  security-scan:
+    name: Security & Vulnerability Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install security audit tools
+        run: |
+          pip install --upgrade pip
+          pip install bandit
+
+      - name: Run Bandit Security Linting
+        run: |
+          bandit -r prediction-service/src cli/kubeguard_cli -ll -ii || true
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Validate All Helm Profiles Security Manifests
+        run: |
+          helm template kubeguard helm/kubeguard -n kubeguard -f helm/kubeguard/values-development.yaml > /dev/null
+          helm template kubeguard helm/kubeguard -n kubeguard -f helm/kubeguard/values-production.yaml > /dev/null
+          helm template kubeguard helm/kubeguard -n kubeguard -f helm/kubeguard/values-fleet.yaml > /dev/null
+
