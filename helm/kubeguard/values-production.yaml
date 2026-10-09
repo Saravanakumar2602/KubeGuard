@@ -1,0 +1,54 @@
+# Production profile overlay for high-availability KubeGuard deployments
+# Usage: helm install kubeguard ./helm/kubeguard -n kubeguard -f ./helm/kubeguard/values-production.yaml
+
+replicaCount: 2
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+database:
+  backend: postgresql
+  postgresql:
+    host: "postgres.monitoring.svc.cluster.local"
+    port: 5432
+    name: "kubeguard"
+    user: "postgres"
+    existingSecret: "kubeguard-postgres-credentials"
+    secretKey: "db-password"
+    sslMode: "require"
+    poolSize: 10
+    maxOverflow: 20
+
+auth:
+  enabled: true
+  existingSecret: "kubeguard-api-token"
+  secretKey: "api-token"
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClassName: "standard"
+
+healing:
+  enabled: false
+  dryRun: true
+  allowedActions: "restart"
+  requireHighRisk: true
+
+logging:
+  level: "INFO"
+  format: "json"
+
+serviceMonitor:
+  enabled: true
+
+prometheusRule:
+  enabled: true
+
+grafanaDashboard:
+  enabled: true

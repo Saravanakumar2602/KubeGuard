@@ -1,0 +1,30 @@
+# Fleet agent deployment profile overlay for multi-cluster KubeGuard architecture
+# Usage: helm install kubeguard ./helm/kubeguard -n kubeguard -f ./helm/kubeguard/values-fleet.yaml
+
+fleet:
+  enabled: true
+  role: "agent"
+  hubUrl: "https://fleet-hub.kubeguard.internal"
+  clusterName: "fleet-edge-node-01"
+  region: "us-east-1"
+  environment: "production"
+  existingSecret: "kubeguard-fleet-credentials"
+  secretKey: "fleet-token"
+  heartbeatIntervalSeconds: 15
+  syncIntervalSeconds: 15
+  batchSize: 100
+  maxBufferEvents: 10000
+  modelDistribution:
+    enabled: false
+  policyGovernance:
+    enabled: false
+  rollout:
+    autoPromotion: false
+
+healing:
+  enabled: false
+  dryRun: true
+
+logging:
+  level: "INFO"
+  format: "json"

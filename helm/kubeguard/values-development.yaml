@@ -1,0 +1,36 @@
+# Development profile for KubeGuard (local Kind / Minikube deployment)
+# Usage: helm install kubeguard ./helm/kubeguard -n kubeguard -f ./helm/kubeguard/values-development.yaml
+
+replicaCount: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+
+database:
+  backend: sqlite
+
+persistence:
+  enabled: true
+  size: 500Mi
+  featureStorePath: "/data/kubeguard.db"
+  modelPath: "/data/kubeguard-isolation-forest.joblib"
+
+auth:
+  enabled: false
+
+healing:
+  enabled: false
+  dryRun: true
+  allowedActions: "restart"
+
+fleet:
+  enabled: false
+
+logging:
+  level: "DEBUG"
+  format: "text"

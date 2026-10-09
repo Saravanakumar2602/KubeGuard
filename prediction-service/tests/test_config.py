@@ -87,3 +87,69 @@ def test_invalid_log_format(monkeypatch):
     monkeypatch.setenv("LOG_FORMAT", "yaml")
     with pytest.raises(ValueError, match="LOG_FORMAT"):
         KubeGuardConfig.from_env()
+
+
+def test_invalid_api_auth_missing_token(monkeypatch):
+    """Test API_AUTH_ENABLED=true without token."""
+    monkeypatch.setenv("API_AUTH_ENABLED", "true")
+    monkeypatch.setenv("API_TOKEN", "")
+    with pytest.raises(ValueError, match="API_TOKEN must be provided"):
+        KubeGuardConfig.from_env()
+
+
+def test_invalid_webhook_missing_url(monkeypatch):
+    """Test WEBHOOK_ENABLED=true without URL."""
+    monkeypatch.setenv("WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("WEBHOOK_URL", "")
+    with pytest.raises(ValueError, match="WEBHOOK_URL must be provided"):
+        KubeGuardConfig.from_env()
+
+
+def test_invalid_webhook_invalid_scheme(monkeypatch):
+    """Test WEBHOOK_ENABLED=true with invalid scheme."""
+    monkeypatch.setenv("WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("WEBHOOK_URL", "ftp://example.com/webhook")
+    with pytest.raises(ValueError, match="WEBHOOK_URL must start with http:// or https://"):
+        KubeGuardConfig.from_env()
+
+
+def test_invalid_fleet_missing_hub_url(monkeypatch):
+    """Test FLEET_ENABLED=true without FLEET_HUB_URL for agent role."""
+    monkeypatch.setenv("FLEET_ENABLED", "true")
+    monkeypatch.setenv("FLEET_ROLE", "agent")
+    monkeypatch.setenv("FLEET_HUB_URL", "")
+    with pytest.raises(ValueError, match="FLEET_HUB_URL must be provided"):
+        KubeGuardConfig.from_env()
+
+
+def test_invalid_fleet_role(monkeypatch):
+    """Test FLEET_ENABLED=true with invalid role."""
+    monkeypatch.setenv("FLEET_ENABLED", "true")
+    monkeypatch.setenv("FLEET_ROLE", "master")
+    with pytest.raises(ValueError, match="Invalid FLEET_ROLE"):
+        KubeGuardConfig.from_env()
+
+
+def test_log_summary_redacts_secrets(monkeypatch, caplog):
+    """Test log_summary does not output secret values."""
+    import logging
+    monkeypatch.setenv("API_AUTH_ENABLED", "true")
+    monkeypatch.setenv("API_TOKEN", "super-secret-token-123")
+    monkeypatch.setenv("WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("WEBHOOK_URL", "http://example.com/hook")
+    monkeypatch.setenv("WEBHOOK_SECRET", "super-secret-webhook-key")
+    monkeypatch.setenv("FLEET_ENABLED", "true")
+    monkeypatch.setenv("FLEET_HUB_URL", "http://hub:8000")
+    monkeypatch.setenv("FLEET_AUTH_TOKEN", "super-secret-fleet-token")
+    
+    cfg = KubeGuardConfig.from_env()
+    test_logger = logging.getLogger("test-config-redact")
+    with caplog.at_level(logging.INFO):
+        cfg.log_summary(test_logger)
+
+    log_text = caplog.text
+    assert "super-secret-token-123" not in log_text
+    assert "super-secret-webhook-key" not in log_text
+    assert "super-secret-fleet-token" not in log_text
+    assert "[CONFIGURED]" in log_text
+

@@ -13,6 +13,7 @@
 **KubeGuard AI** is an AI-powered Kubernetes workload health monitoring and predictive risk platform. It continuously monitors Kubernetes workloads, detects resource anomalies and degradation trends, calculates operational risk scores (0–100), and correlates alerts into actionable incident contexts.
 
 Key Features:
+- **KubeGuard Production Deployment & Operator Experience (Phase 31)**: Pre-configured Helm environment overlays (`values-development.yaml`, `values-production.yaml`, `values-fleet.yaml`), fail-fast startup configuration validation (`config.py`), component diagnostics (`kubeguard diagnostics`), process health checks (`kubeguard health`), Grafana Operations Dashboard (`grafana/kubeguard-operations-dashboard.json`), user operational documentation (`docs/getting-started/`, `docs/operations/`), and 236 passing baseline tests.
 - **Production Chaos Engineering & End-to-End Resilience Validation**: Fault injection test harness (`ChaosSafetyGuard`, `ChaosAuditTrail`), 20 explicit reliability invariants verified, Level 1–5 chaos failure injection (Hub replica crash failover, total Hub outage local agent continuity, PostgreSQL failure/reconnection, incomplete/truncated artifact download rejection, stale lock reclamation, simultaneous lock contention rejection, network partition handling, out-of-order event rejection, corrupted model artifact SHA-256 rejection, prohibited action injection rejection `kubectl_exec`, local safety override rejection, credential revocation, rollout pause/cancel/rollback recovery, disaster recovery RPO = 0s & RTO < 0.02s), documentation (`docs/16_Chaos_Engineering.md`), and 236 passing unit/integration/chaos tests with 0 failures.
 - **Global ML Model Distribution & Centralized Policy Governance**: Secured control plane for Hub-to-Agent desired state management, model artifact distribution, SHA-256 integrity verification (`SHA-256(received_artifact)`), compatibility validation, shadow evaluation isolation (`SHADOW`), progressive canary rollouts (`SINGLE_CLUSTER`, `CANARY`, `PROGRESSIVE`, `ALL_CLUSTERS`), manual approval defaults, cluster-level model rollback, declarative policy governance (`schema_version: 1`), canonical checksum calculation, policy schema and bounds safety validation, policy dry-run diffs, policy rollback, desired vs actual state reconciliation engine (`DRIFT`, `POLICY_DRIFT`, `PENDING_OFFLINE`), database migration V5 schema (`fleet_model_rollouts`, `fleet_model_cluster_state`, `fleet_policy_versions`, `fleet_policy_rollouts`, `fleet_policy_cluster_state`, `fleet_governance_audit`), CLI subcommands (`kubeguard fleet models`, `rollout-create`, `rollout-approve`, `rollout-rollback`, `policy-list`, `policy-validate`, `policy-rollback`), audit trail logging (`GovernanceAuditLogger`), disaster recovery backup/restore integration, strict preservation of local agent safety authority (Hub has no cluster-admin or remote `kubectl` access), disabled by default (`fleet.modelDistribution.enabled = false`, `fleet.policyGovernance.enabled = false`), and 225 passing unit/integration tests with 0 failures.
 
@@ -24,6 +25,20 @@ Key Features:
 - **Incident Correlation**: Correlates ML signals, metric trends, and Prometheus Alertmanager alerts into incident timelines.
 - **Self-Observability & Prometheus Integration**: Exposes internal operational telemetry (`kubeguard_*` metrics) and provides Grafana dashboards.
 - **Security Hardened**: Non-root container execution (`UID 10001`), dropped capabilities (`drop: [ALL]`), and optional API authentication.
+
+---
+
+## 📚 Operational Documentation
+- [Installation Guide](docs/getting-started/installation.md)
+- [Quickstart Guide](docs/getting-started/quickstart.md)
+- [Configuration Reference](docs/getting-started/configuration.md)
+- [Operator CLI Guide](docs/operations/operator-cli.md)
+- [Diagnostics Reference](docs/operations/diagnostics.md)
+- [Upgrades & Rollbacks Guide](docs/operations/upgrades-and-rollback.md)
+- [Troubleshooting Guide](docs/operations/troubleshooting.md)
+- [Production Deployment Report](docs/17_Production_Deployment.md)
+- [Phase 31 System Audit](docs/17_Phase31_Audit.md)
+
 
 
 ---

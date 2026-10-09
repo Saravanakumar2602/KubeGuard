@@ -141,5 +141,25 @@ class TestKubeGuardAPI(unittest.TestCase):
             config.api_auth_enabled = original_auth
 
 
+    def test_diagnostics_endpoint(self):
+        """Verify GET /diagnostics returns 200/503 with structured checks dictionary."""
+        response = self.client.get("/diagnostics")
+        self.assertIn(response.status_code, [200, 503])
+        data = response.json()
+        self.assertIn("overall", data)
+        self.assertIn("checks", data)
+        checks = data["checks"]
+        self.assertIn("api", checks)
+        self.assertIn("database", checks)
+        self.assertIn("prometheus", checks)
+        self.assertIn("worker", checks)
+        self.assertIn("active_model", checks)
+        self.assertIn("model_integrity", checks)
+        self.assertIn("fleet", checks)
+        self.assertIn("healing", checks)
+        self.assertIn("configuration", checks)
+
+
 if __name__ == "__main__":
     unittest.main()
+
