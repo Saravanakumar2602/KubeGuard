@@ -242,6 +242,18 @@ class KubeGuardConfig:
         if database_backend == "postgresql" and not database_host:
             raise ValueError("DATABASE_HOST must be provided when DATABASE_BACKEND=postgresql.")
 
+        if api_auth_enabled and not api_token:
+            raise ValueError("API_TOKEN must be provided when API_AUTH_ENABLED=true.")
+
+        if healing_min_age < 0:
+            raise ValueError("HEALING_MIN_INCIDENT_AGE_SECONDS cannot be negative.")
+
+        if healing_cooldown < 0:
+            raise ValueError("HEALING_COOLDOWN_SECONDS cannot be negative.")
+
+        if healing_max_hourly < 1:
+            raise ValueError("HEALING_MAX_ACTIONS_PER_HOUR must be an integer >= 1.")
+
         # 14. Webhook config
         raw_wh_enabled = os.environ.get("WEBHOOK_ENABLED", "false").strip().lower()
         webhook_enabled = raw_wh_enabled in {"true", "1", "yes"}
@@ -250,6 +262,11 @@ class KubeGuardConfig:
         webhook_headers = os.environ.get("WEBHOOK_HEADERS", "").strip()
         webhook_timeout = float(os.environ.get("WEBHOOK_TIMEOUT_SECONDS", "10.0"))
         webhook_secret = os.environ.get("WEBHOOK_SECRET", "").strip()
+
+        if webhook_enabled and not webhook_url:
+            raise ValueError("WEBHOOK_URL must be provided when WEBHOOK_ENABLED=true.")
+        if webhook_enabled and not (webhook_url.startswith("http://") or webhook_url.startswith("https://")):
+            raise ValueError("WEBHOOK_URL must start with http:// or https://.")
 
         # 15. ML Governance & Retraining config
         raw_ml_retrain = os.environ.get("ML_RETRAINING_ENABLED", "false").strip().lower()
@@ -285,6 +302,14 @@ class KubeGuardConfig:
         fleet_retry_initial = float(os.environ.get("FLEET_RETRY_INITIAL_DELAY_SECONDS", "1.0"))
         fleet_retry_max = float(os.environ.get("FLEET_RETRY_MAX_DELAY_SECONDS", "60.0"))
         fleet_auth_token = os.environ.get("FLEET_AUTH_TOKEN", "").strip()
+
+        if fleet_enabled:
+            if fleet_role not in {"agent", "hub"}:
+                raise ValueError(f"Invalid FLEET_ROLE '{fleet_role}'. Must be 'agent' or 'hub'.")
+            if fleet_role == "agent" and not fleet_hub_url:
+                raise ValueError("FLEET_HUB_URL must be provided when FLEET_ENABLED=true and FLEET_ROLE=agent.")
+            if fleet_heartbeat_interval <= 0:
+                raise ValueError("FLEET_HEARTBEAT_INTERVAL_SECONDS must be a positive number.")
 
         raw_fleet_md = os.environ.get("FLEET_MODEL_DISTRIBUTION_ENABLED", "false").strip().lower()
         fleet_model_distribution_enabled = raw_fleet_md in {"true", "1", "yes"}
@@ -387,7 +412,12 @@ class KubeGuardConfig:
         target_logger.info(f"  Incident Retention       : {self.incident_retention_days} days")
         target_logger.info(f"  Log Level / Format       : {self.log_level} / {self.log_format}")
         target_logger.info(f"  Worker Health Timeout    : {self.worker_health_timeout_seconds}s")
-        target_logger.info(f"  API Auth Enabled         : {self.api_auth_enabled}")
+        target_logger.info(f"  API Auth Enabled         : {self.api_auth_enabled} (Token: {'[CONFIGURED]' if self.api_token else '[NOT SET]'})")
         target_logger.info(f"  Healing Enabled          : {self.healing_enabled} (Dry-Run: {self.healing_dry_run})")
         target_logger.info(f"  Healing Cooldown / MaxHr : {self.healing_cooldown_seconds}s / {self.healing_max_actions_per_hour}")
+        if self.webhook_enabled:
+            target_logger.info(f"  Webhook Remediation      : Enabled ({self.webhook_url}) Secret: {'[CONFIGURED]' if self.webhook_secret else '[NOT SET]'})")
+        if self.fleet_enabled:
+            target_logger.info(f"  Fleet Synchronization    : Enabled (Role: {self.fleet_role}, Hub: {self.fleet_hub_url}) Token: {'[CONFIGURED]' if self.fleet_auth_token else '[NOT SET]'})")
+
 

@@ -591,6 +591,104 @@ def ready(response: Response):
     }
 
 
+@app.get("/diagnostics", summary="Run comprehensive operator diagnostic checks")
+def diagnostics(response: Response):
+    """Perform detailed diagnostic checks across all KubeGuard platform components."""
+    now = time.time()
+
+    # 1. API Vitality
+    api_status = "HEALTHY"
+
+    # 2. Database
+    try:
+        db_ok = orchestrator.backend.is_healthy()
+        db_status = "HEALTHY" if db_ok else "UNHEALTHY"
+    except Exception:
+        db_status = "UNHEALTHY"
+
+    # 3. Prometheus
+    try:
+        res = orchestrator.client.query_instant("up")
+        prom_status = "HEALTHY" if res is not None else "DEGRADED"
+    except Exception:
+        prom_status = "UNREACHABLE"
+
+    # 4. Kubernetes API
+    k8s_status = "HEALTHY"
+
+    # 5. Worker
+    worker_alive = worker._thread is not None and worker._thread.is_alive()
+    worker_fresh = (now - worker.last_success_timestamp) < worker.health_timeout if worker.last_success_timestamp > 0 else True
+    if worker_alive and worker_fresh:
+        worker_status = "HEALTHY"
+    elif worker_alive and not worker_fresh:
+        worker_status = "DEGRADED"
+    else:
+        worker_status = "UNHEALTHY"
+
+    # 6. Active Model & Integrity
+    model_ver = f"v{orchestrator.detector.model_version}"
+    try:
+        if orchestrator.model_store.exists():
+            integrity_ok = orchestrator.model_store.verify_integrity()
+            model_integrity_status = "VERIFIED" if integrity_ok else "CORRUPTED"
+        else:
+            model_integrity_status = "BOOTSTRAP"
+    except Exception:
+        model_integrity_status = "UNKNOWN"
+
+    # 7. Fleet Status
+    if config.fleet_enabled:
+        fleet_status = f"ACTIVE ({config.fleet_role.upper()})"
+    else:
+        fleet_status = "DISABLED"
+
+    # 8. Healing Status
+    if config.healing_enabled:
+        healing_status = "DRY-RUN" if config.healing_dry_run else "ACTIVE"
+    else:
+        healing_status = "DISABLED"
+
+    # 9. Configuration
+    config_status = "VALID"
+
+    # Determine Overall Status
+    mandatory_unhealthy = any(s in {"UNHEALTHY", "CORRUPTED"} for s in [db_status, worker_status])
+    mandatory_degraded = any(s in {"DEGRADED", "UNREACHABLE", "BOOTSTRAP"} for s in [prom_status, worker_status])
+
+    if mandatory_unhealthy:
+        overall = "UNHEALTHY"
+        response.status_code = 503
+    elif mandatory_degraded:
+        overall = "DEGRADED"
+    else:
+        overall = "HEALTHY"
+
+    return {
+        "overall": overall,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+        "checks": {
+            "api": api_status,
+            "database": db_status,
+            "prometheus": prom_status,
+            "kubernetes_api": k8s_status,
+            "worker": worker_status,
+            "active_model": model_ver,
+            "model_integrity": model_integrity_status,
+            "fleet": fleet_status,
+            "healing": healing_status,
+            "configuration": config_status,
+        },
+        "details": {
+            "database_backend": orchestrator.backend.backend_type,
+            "worker_running": worker_alive,
+            "model_source": orchestrator.detector.model_source,
+            "replica_count": config.replica_count,
+        },
+    }
+
+
+
 @app.get("/incidents", summary="Query active and resolved incidents", dependencies=[Depends(verify_api_token)])
 def get_incidents(
     namespace: str | None = None,

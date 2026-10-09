@@ -10,6 +10,7 @@ from kubeguard_cli.commands import (
     version as version_cmd,
     install as install_cmd,
     status as status_cmd,
+    diagnostics as diagnostics_cmd,
     pods as pods_cmd,
     alerts as alerts_cmd,
     incidents as incidents_cmd,
@@ -88,6 +89,8 @@ def global_options(
 app.command("version")(version_cmd.version)
 app.command("install")(install_cmd.install)
 app.command("status")(status_cmd.status)
+app.command("health")(diagnostics_cmd.health)
+app.command("diagnostics")(diagnostics_cmd.diagnostics)
 app.command("pods")(pods_cmd.pods)
 app.command("alerts")(alerts_cmd.alerts)
 app.command("incidents")(incidents_cmd.incidents)
@@ -96,6 +99,7 @@ app.add_typer(healing_cmd.healing_app, name="healing")
 app.add_typer(model_cmd.model_app, name="model")
 app.add_typer(backup_cmd.backup_app, name="backup")
 app.add_typer(fleet_cmd.fleet_app, name="fleet")
+
 
 
 
