@@ -27,6 +27,7 @@ from benchmarks.scenarios.fleet_sync import run_fleet_sync_benchmark
 from benchmarks.scenarios.prometheus_queries import run_prometheus_queries_benchmark
 from benchmarks.scenarios.incident_pipeline import run_incident_pipeline_benchmark
 from benchmarks.scenarios.mixed_load import run_mixed_load_benchmark
+from benchmarks.scenarios.sustained_load import run_sustained_load_benchmark
 
 
 def main() -> None:
@@ -43,6 +44,7 @@ def main() -> None:
             "prometheus-queries",
             "incident-pipeline",
             "mixed-load",
+            "sustained-load",
         ],
         default="all",
         help="Benchmark scenario to execute.",
@@ -117,6 +119,13 @@ def main() -> None:
         res = run_mixed_load_benchmark(iterations=min(args.iterations, 20))
         results.append(res)
         print(f"    -> Throughput : {res.throughput_per_second} runs/sec")
+        print(f"    -> Latency    : p50={res.latency_ms.p50}ms, p95={res.latency_ms.p95}ms, p99={res.latency_ms.p99}ms\n")
+
+    if args.scenario in ["all", "sustained-load"]:
+        print("[+] Running Sustained Load Benchmark...")
+        res = run_sustained_load_benchmark(duration_seconds=15, concurrency=5)
+        results.append(res)
+        print(f"    -> Throughput : {res.throughput_per_second} req/sec")
         print(f"    -> Latency    : p50={res.latency_ms.p50}ms, p95={res.latency_ms.p95}ms, p99={res.latency_ms.p99}ms\n")
 
     # Save output JSON

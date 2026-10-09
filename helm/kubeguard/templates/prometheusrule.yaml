@@ -91,5 +91,50 @@ spec:
       annotations:
         summary: "KubeGuard auto-healing failure detected"
         description: "KubeGuard auto-healing failed {{ `{{` }} $value {{ `}}` }} time(s) for action {{ `{{` }} $labels.action {{ `}}` }} in namespace {{ `{{` }} $labels.namespace {{ `}}` }}."
+
+    - alert: KubeGuardAPIErrorRateElevated
+      expr: (sum(rate(kubeguard_http_requests_total{status=~"5.."}[5m])) / sum(rate(kubeguard_http_requests_total[5m]))) * 100 > 5
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "KubeGuard API 5xx error rate elevated"
+        description: "KubeGuard API HTTP 5xx error rate is {{ `{{` }} $value {{ `}}` }}%, exceeding the 5% threshold over 5 minutes."
+
+    - alert: KubeGuardAPILatencyElevated
+      expr: histogram_quantile(0.95, sum(rate(kubeguard_prediction_duration_seconds_bucket[5m])) by (le)) > 0.5
+      for: 3m
+      labels:
+        severity: warning
+      annotations:
+        summary: "KubeGuard API p95 latency elevated"
+        description: "KubeGuard API p95 latency is {{ `{{` }} $value {{ `}}` }} seconds, exceeding the 500ms threshold."
+
+    - alert: KubeGuardDatabaseOperationErrors
+      expr: increase(kubeguard_database_operation_errors_total[5m]) > 5
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "KubeGuard database transaction errors detected"
+        description: "KubeGuard database backend encountered {{ `{{` }} $value {{ `}}` }} transaction errors over the last 5 minutes."
+
+    - alert: KubeGuardFleetSyncBacklog
+      expr: kubeguard_fleet_agent_buffer_size > 100
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: "KubeGuard Fleet synchronization backlog accumulating"
+        description: "KubeGuard Fleet agent synchronization buffer size is {{ `{{` }} $value {{ `}}` }} events, exceeding the 100-event threshold."
+
+    - alert: KubeGuardPrometheusQueryFailures
+      expr: increase(kubeguard_prometheus_query_failures_total[5m]) > 5
+      for: 2m
+      labels:
+        severity: warning
+      annotations:
+        summary: "KubeGuard Prometheus collection query failures detected"
+        description: "KubeGuard Prometheus collector encountered {{ `{{` }} $value {{ `}}` }} PromQL query failures over the last 5 minutes."
 {{- end }}
 
