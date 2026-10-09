@@ -8,3 +8,4 @@ prometheus-client
 joblib
 PyYAML
 psycopg2-binary
+kubernetes
