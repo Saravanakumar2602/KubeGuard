@@ -188,6 +188,40 @@ class FeatureStore:
             )
         return results
 
+    def get_pod_feature_history(
+        self, namespace: str, pod: str, seconds: float = 3600.0
+    ) -> List[PodFeatures]:
+        """Retrieve historical feature observations for a specific pod in a namespace within N seconds."""
+        cutoff = time.time() - seconds
+        rows = self.backend.fetchall(
+            """
+            SELECT * FROM feature_observations
+            WHERE namespace = ? AND pod = ? AND timestamp >= ?
+            ORDER BY timestamp ASC
+            """,
+            (namespace, pod, cutoff),
+        )
+        results = []
+        for row in rows:
+            results.append(
+                PodFeatures(
+                    pod=row["pod"],
+                    namespace=row["namespace"],
+                    cpu_current=row["cpu_current"],
+                    cpu_average=row["cpu_average"],
+                    cpu_max=row["cpu_max"],
+                    cpu_min=row["cpu_min"],
+                    cpu_trend=row["cpu_trend"],
+                    memory_current=row["memory_current"],
+                    memory_average=row["memory_average"],
+                    memory_max=row["memory_max"],
+                    memory_min=row["memory_min"],
+                    memory_trend=row["memory_trend"],
+                    restart_count=row["restart_count"] or 0,
+                )
+            )
+        return results
+
     def delete_old_features(self, retention_days: int = 7) -> int:
         """Purge feature observations older than the retention period."""
         cutoff = time.time() - (retention_days * 86400)

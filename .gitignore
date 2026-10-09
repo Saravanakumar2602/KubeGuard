@@ -160,3 +160,6 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+powershell.cmd
+powershell.bat
+

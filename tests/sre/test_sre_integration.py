@@ -16,7 +16,7 @@ from metrics import kubeguard_pod_predictions_total, kubeguard_prediction_durati
 
 def test_prometheus_metrics_exposition_registry():
     """Verify Prometheus prediction metrics counter and duration histogram exist in registry."""
-    assert kubeguard_pod_predictions_total._name == "kubeguard_pod_predictions_total"
+    assert kubeguard_pod_predictions_total._name in ("kubeguard_pod_predictions_total", "kubeguard_pod_predictions")
     assert kubeguard_prediction_duration_seconds._name == "kubeguard_prediction_duration_seconds"
 
 

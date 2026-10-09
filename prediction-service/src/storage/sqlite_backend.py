@@ -26,6 +26,8 @@ class SQLiteBackend(DatabaseBackend):
 
     def _verify_write_access(self) -> None:
         """Verify that SQLite database path and directory are actually writable by creating and removing a test file."""
+        if self.db_path == ":memory:" or self.db_path.startswith("file::memory:"):
+            return
         test_path = self.db_path + ".tmp_write_test"
         try:
             with open(test_path, "a") as f:

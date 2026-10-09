@@ -94,12 +94,12 @@ class Incident:
     incident_id: str
     namespace: str
     pod: str
-    created_at: str
-    updated_at: str
-    status: str  # active, resolved
-    risk_level: str  # LOW, MEDIUM, HIGH
-    risk_score: int
-    recommendation: str
+    created_at: str = ""
+    updated_at: str = ""
+    status: str = "active"
+    risk_level: str = "LOW"
+    risk_score: int = 0
+    recommendation: str = ""
     signals: List[Signal] = field(default_factory=list)
     timeline: List[TimelineEvent] = field(default_factory=list)
     alerts: List[CorrelatedAlert] = field(default_factory=list)

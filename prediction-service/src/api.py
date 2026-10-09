@@ -4,6 +4,7 @@ import time
 import uuid
 import logging
 import threading
+import hashlib
 from typing import List, Dict, Any, Optional
 
 
@@ -112,7 +113,10 @@ class PredictionOrchestrator:
         self.collector = Collector(self.client)
         self.feature_service = FeatureService(self.client)
         self.detector = IsolationForestDetector(contamination=0.1, random_state=42)
-        self.rule_engine = RuleEngine()
+        self.rule_engine = RuleEngine(
+            historical_memory_trend_lookback_seconds=self.config.historical_memory_trend_lookback_seconds,
+            historical_memory_trend_weight=self.config.historical_memory_trend_weight,
+        )
 
         # Database backend selection & initialization
         if self.config.database_backend == "postgresql":
@@ -443,8 +447,18 @@ class PredictionOrchestrator:
                 logger.debug(f"Shadow canary evaluation error: {canary_err}")
 
             # 6. Run anomaly detection and rule engine
+            pod_history = None
+            try:
+                pod_history = self.feature_store.get_pod_feature_history(
+                    namespace=namespace,
+                    pod=pod,
+                    seconds=self.rule_engine.historical_memory_trend_lookback_seconds,
+                )
+            except Exception as hist_err:
+                logger.debug(f"Error retrieving pod feature history for '{pod}' in '{namespace}': {hist_err}")
+
             anomaly_res = self.detector.predict(pod_features)
-            risk_res = self.rule_engine.evaluate(pod_features, anomaly_res)
+            risk_res = self.rule_engine.evaluate(pod_features, anomaly_res, history=pod_history)
 
             # 7. Update Prometheus metrics
             update_pod_metrics(pod_features, anomaly_res, risk_res)
@@ -779,9 +793,20 @@ def model_active():
     if not active:
         if orchestrator.detector.is_fitted:
             rec = orchestrator.model_store.registry.get_model(orchestrator.detector.model_version)
-            if rec:
+            if rec and rec.artifact_checksum and rec.artifact_size > 0:
                 return rec.to_dict()
             meta = orchestrator.model_store.get_metadata() or {}
+            m_path = orchestrator.config.model_path
+            checksum = ""
+            size = 0
+            if os.path.exists(m_path):
+                try:
+                    size = os.path.getsize(m_path)
+                    with open(m_path, "rb") as f:
+                        checksum = hashlib.sha256(f.read()).hexdigest()
+                except Exception as err:
+                    logger.warning(f"Could not compute checksum for model path '{m_path}': {err}")
+
             return {
                 "model_version": meta.get("model_version", orchestrator.detector.model_version),
                 "status": "ACTIVE",
@@ -798,9 +823,9 @@ def model_active():
                     "memory_current", "memory_average", "memory_max", "memory_min", "memory_trend",
                     "restart_count"
                 ]),
-                "artifact_checksum": "",
-                "artifact_size": 0,
-                "artifact_path": orchestrator.config.model_path,
+                "artifact_checksum": checksum,
+                "artifact_size": size,
+                "artifact_path": m_path,
                 "created_at": time.time(),
                 "updated_at": time.time(),
             }

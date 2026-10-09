@@ -13,9 +13,9 @@ prediction_src = os.path.abspath(os.path.join(current_dir, "../../prediction-ser
 if prediction_src not in sys.path:
     sys.path.append(prediction_src)
 
-from storage.sqlite_backend import SQLiteBackend
-from incident_store import IncidentStore
-from incident import Incident
+from storage.sqlite_backend import SQLiteBackend  # type: ignore
+from incident_store import IncidentStore  # type: ignore
+from incident import Incident  # type: ignore
 
 
 def test_database_temporary_unavailability_recovery():
