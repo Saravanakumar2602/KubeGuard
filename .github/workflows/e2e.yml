@@ -52,6 +52,8 @@ jobs:
             --namespace kubeguard \
             --set healing.enabled=true \
             --set healing.dryRun=true \
+            --set serviceMonitor.enabled=false \
+            --set prometheusRule.enabled=false \
             --set monitoring.namespaces=kubeguard-e2e \
             --set image.repository=kubeguard-prediction-service \
             --set image.tag=0.1.6 \
