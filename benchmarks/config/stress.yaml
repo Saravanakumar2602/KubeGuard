@@ -1,0 +1,19 @@
+# KubeGuard AI Benchmark Stress Test Configuration
+mode: offline
+seed: 99
+pod_counts:
+  - 100
+  - 500
+  - 1000
+iterations: 200
+warmup_seconds: 5
+concurrency: 50
+database:
+  backend: sqlite
+  db_path: ":memory:"
+fleet:
+  cluster_count: 50
+  events_per_batch: 500
+safety:
+  healing_enabled: false
+  dry_run: true
