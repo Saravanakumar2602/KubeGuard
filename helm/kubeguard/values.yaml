@@ -28,9 +28,13 @@ podSecurityContext:
 securityContext:
   enabled: true
   allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  seccompProfile:
+    type: RuntimeDefault
   capabilities:
     drop:
       - ALL
+
 
 logging:
   level: "INFO"
@@ -149,5 +153,9 @@ fleet:
     enabled: false
   rollout:
     autoPromotion: false
+
+networkPolicy:
+  enabled: false
+
 
 

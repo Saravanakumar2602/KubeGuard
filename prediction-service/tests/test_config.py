@@ -25,6 +25,8 @@ def test_config_defaults(monkeypatch):
     assert cfg.monitor_interval_seconds == 30.0
     assert cfg.feature_store_path == "/data/kubeguard.db"
     assert cfg.feature_retention_days == 7
+    assert cfg.historical_memory_trend_lookback_seconds == 3600.0
+    assert cfg.historical_memory_trend_weight == 15
     assert cfg.model_path == "/data/kubeguard-isolation-forest.joblib"
     assert cfg.min_training_samples == 50
     assert cfg.model_retrain_interval_seconds == 3600.0
@@ -40,6 +42,8 @@ def test_config_env_overrides(monkeypatch):
     monkeypatch.setenv("MONITOR_INTERVAL_SECONDS", "15")
     monkeypatch.setenv("FEATURE_STORE_PATH", "/tmp/custom.db")
     monkeypatch.setenv("FEATURE_RETENTION_DAYS", "14")
+    monkeypatch.setenv("HISTORICAL_MEMORY_TREND_LOOKBACK_SECONDS", "1800")
+    monkeypatch.setenv("HISTORICAL_MEMORY_TREND_WEIGHT", "20")
     monkeypatch.setenv("MODEL_PATH", "/tmp/custom.joblib")
     monkeypatch.setenv("MIN_TRAINING_SAMPLES", "100")
     monkeypatch.setenv("MODEL_RETRAIN_INTERVAL_SECONDS", "1800")
@@ -53,6 +57,8 @@ def test_config_env_overrides(monkeypatch):
     assert cfg.monitor_interval_seconds == 15.0
     assert cfg.feature_store_path == "/tmp/custom.db"
     assert cfg.feature_retention_days == 14
+    assert cfg.historical_memory_trend_lookback_seconds == 1800.0
+    assert cfg.historical_memory_trend_weight == 20
     assert cfg.model_path == "/tmp/custom.joblib"
     assert cfg.min_training_samples == 100
     assert cfg.model_retrain_interval_seconds == 1800.0

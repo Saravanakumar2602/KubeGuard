@@ -1,0 +1,69 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "KubeGuard-AI-Software-Bill-Of-Materials",
+  "documentNamespace": "https://github.com/saravanakumar2602/kubeguard/spdx/v0.1.6",
+  "creationInfo": {
+    "creators": [
+      "Tool: KubeGuard-DevSecOps-SBOM-Generator-1.0",
+      "Organization: KubeGuard AI"
+    ],
+    "created": "2026-10-09T15:00:00Z"
+  },
+  "packages": [
+    {
+      "name": "kubeguard-prediction-service",
+      "SPDXID": "SPDXRef-Package-KubeGuardPredictionService",
+      "versionInfo": "0.1.6",
+      "downloadLocation": "https://ghcr.io/saravanakumar2602/kubeguard-prediction-service:0.1.6",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT"
+    },
+    {
+      "name": "kubeguard-cli",
+      "SPDXID": "SPDXRef-Package-KubeGuardCLI",
+      "versionInfo": "0.1.6",
+      "downloadLocation": "https://pypi.org/project/kubeguard-cli/0.1.6/",
+      "filesAnalyzed": false,
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT"
+    },
+    {
+      "name": "fastapi",
+      "SPDXID": "SPDXRef-Package-FastAPI",
+      "versionInfo": "0.110.0",
+      "downloadLocation": "NOASSERTION",
+      "licenseConcluded": "MIT"
+    },
+    {
+      "name": "scikit-learn",
+      "SPDXID": "SPDXRef-Package-ScikitLearn",
+      "versionInfo": "1.4.0",
+      "downloadLocation": "NOASSERTION",
+      "licenseConcluded": "BSD-3-Clause"
+    },
+    {
+      "name": "joblib",
+      "SPDXID": "SPDXRef-Package-Joblib",
+      "versionInfo": "1.3.2",
+      "downloadLocation": "NOASSERTION",
+      "licenseConcluded": "BSD-3-Clause"
+    },
+    {
+      "name": "prometheus-client",
+      "SPDXID": "SPDXRef-Package-PrometheusClient",
+      "versionInfo": "0.20.0",
+      "downloadLocation": "NOASSERTION",
+      "licenseConcluded": "Apache-2.0"
+    },
+    {
+      "name": "typer",
+      "SPDXID": "SPDXRef-Package-Typer",
+      "versionInfo": "0.9.0",
+      "downloadLocation": "NOASSERTION",
+      "licenseConcluded": "MIT"
+    }
+  ]
+}

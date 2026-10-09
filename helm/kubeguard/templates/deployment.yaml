@@ -6,6 +6,11 @@ metadata:
   labels:
     {{- include "kubeguard.labels" . | nindent 4 }}
 spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
@@ -23,11 +28,52 @@ spec:
         runAsGroup: {{ .Values.podSecurityContext.runAsGroup }}
         fsGroup: {{ .Values.podSecurityContext.fsGroup }}
       {{- end }}
+      {{- if .Values.persistence.enabled }}
+      initContainers:
+      - name: init-volume-permissions
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command:
+        - sh
+        - -e
+        - -c
+        - |
+          if [ -d /data ]; then
+            chown 10001:10001 /data
+            chmod 775 /data
+            for f in /data/kubeguard.db /data/kubeguard.db-wal /data/kubeguard.db-shm; do
+              if [ -e "$f" ]; then
+                chown 10001:10001 "$f"
+                chmod 664 "$f"
+              fi
+            done
+          fi
+        securityContext:
+          runAsUser: 0
+          runAsNonRoot: false
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+            add:
+            - CHOWN
+            - FOWNER
+        volumeMounts:
+        - name: data-volume
+          mountPath: /data
+      {{- end }}
       containers:
       - name: prediction-service
         {{- if and .Values.securityContext .Values.securityContext.enabled }}
         securityContext:
           allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
+          {{- if hasKey .Values.securityContext "readOnlyRootFilesystem" }}
+          readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+          {{- end }}
+          {{- if .Values.securityContext.seccompProfile }}
+          seccompProfile:
+            {{- toYaml .Values.securityContext.seccompProfile | nindent 12 }}
+          {{- end }}
           capabilities:
             drop:
             {{- toYaml .Values.securityContext.capabilities.drop | nindent 14 }}

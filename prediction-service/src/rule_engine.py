@@ -44,6 +44,9 @@ class RuleEngine:
         memory_trend_threshold: float = 1000.0,    # Bytes per second
         restart_warning_threshold: int = 1,
         restart_critical_threshold: int = 4,
+        # Historical memory growth parameters
+        historical_memory_trend_lookback_seconds: float = 3600.0,
+        historical_memory_trend_weight: int = 15,
         # Score weights
         ml_anomaly_weight: int = 40,
         memory_trend_weight: int = 25,
@@ -59,6 +62,9 @@ class RuleEngine:
         self.restart_warning_threshold = restart_warning_threshold
         self.restart_critical_threshold = restart_critical_threshold
 
+        self.historical_memory_trend_lookback_seconds = historical_memory_trend_lookback_seconds
+        self.historical_memory_trend_weight = historical_memory_trend_weight
+
         self.ml_anomaly_weight = ml_anomaly_weight
         self.memory_trend_weight = memory_trend_weight
         self.cpu_trend_weight = cpu_trend_weight
@@ -67,12 +73,18 @@ class RuleEngine:
         self.low_medium_boundary = low_medium_boundary
         self.medium_high_boundary = medium_high_boundary
 
-    def evaluate(self, features: PodFeatures, anomaly: AnomalyResult | None) -> RiskResult:
-        """Evaluate pod features and anomaly status to calculate a risk score and recommendation.
+    def evaluate(
+        self,
+        features: PodFeatures,
+        anomaly: AnomalyResult | None,
+        history: List[PodFeatures] | None = None,
+    ) -> RiskResult:
+        """Evaluate pod features, anomaly status, and pod history to calculate risk score and recommendation.
 
         Args:
             features: PodFeatures calculated metrics.
             anomaly: AnomalyResult from Isolation Forest model.
+            history: Optional list of historical PodFeatures observations within lookback window.
 
         Returns:
             A RiskResult containing score, level, reasons, and recommendation.
@@ -86,13 +98,24 @@ class RuleEngine:
                 reasons.append("Unusual resource behavior detected by the anomaly model.")
                 score += self.ml_anomaly_weight
         
-        # 2. Memory Trend Rule
-        if features.memory_trend is not None:
-            if features.memory_trend > self.memory_trend_threshold:
+        # 2. Memory Trend Rule (Current active growth or recent historical growth)
+        if features.memory_trend is not None and features.memory_trend > self.memory_trend_threshold:
+            reasons.append(
+                f"Memory usage is increasing significantly over time (trend: {features.memory_trend:.2f} bytes/sec)."
+            )
+            score += self.memory_trend_weight
+        elif history:
+            # Check for recent significant memory growth in historical observations
+            hist_trends = [
+                obs.memory_trend for obs in history
+                if obs.memory_trend is not None and obs.memory_trend > self.memory_trend_threshold
+            ]
+            if hist_trends:
+                max_hist_trend = max(hist_trends)
                 reasons.append(
-                    f"Memory usage is increasing significantly over time (trend: {features.memory_trend:.2f} bytes/sec)."
+                    f"Recent memory growth detected within lookback window (peak trend: {max_hist_trend:.2f} bytes/sec)."
                 )
-                score += self.memory_trend_weight
+                score += self.historical_memory_trend_weight
 
         # 3. CPU Trend Rule
         if features.cpu_trend is not None:
@@ -107,6 +130,10 @@ class RuleEngine:
             if features.restart_count >= self.restart_critical_threshold:
                 reasons.append(f"Pod has restarted multiple times (restarts: {features.restart_count}).")
                 score += self.restart_weight
+                # Additional scaling for severe restart storms (> 20 restarts)
+                if features.restart_count >= 20:
+                    extra_restart_penalty = min(int((features.restart_count - 20) / 2), 15)
+                    score += extra_restart_penalty
             elif features.restart_count >= self.restart_warning_threshold:
                 reasons.append(f"Pod has restarted (restarts: {features.restart_count}).")
                 # Warning restart gets partial restart penalty (e.g. 5 points)
@@ -137,7 +164,7 @@ class RuleEngine:
 
     def _generate_recommendation(self, risk_level: str, reasons: List[str]) -> str:
         """Translate triggered reasons into a human-readable recommendation."""
-        if risk_level == "LOW":
+        if not reasons:
             return "All monitored signals are currently within normal ranges."
 
         has_cpu = any("CPU" in r for r in reasons)
@@ -158,7 +185,7 @@ class RuleEngine:
 
             return " ".join(rec_parts)
 
-        else:  # MEDIUM
+        elif risk_level == "MEDIUM":
             rec_parts = []
             if has_cpu:
                 rec_parts.append("Monitor CPU usage and investigate the workload if the trend continues.")
@@ -169,6 +196,20 @@ class RuleEngine:
 
             if not rec_parts:
                 rec_parts.append("Monitor pod resource metrics and verify baseline behavior.")
+
+            return " ".join(rec_parts)
+
+        else:  # LOW with reasons
+            rec_parts = []
+            if has_restarts:
+                rec_parts.append("Monitor container restarts and review application events.")
+            if has_memory:
+                rec_parts.append("Monitor memory trends and verify workload allocation.")
+            if has_cpu:
+                rec_parts.append("Monitor CPU usage trends and verify workload stability.")
+
+            if not rec_parts:
+                rec_parts.append("All monitored signals are currently within normal ranges.")
 
             return " ".join(rec_parts)
 
@@ -262,6 +303,19 @@ def run_unit_tests():
     print(f"Test 7 (Missing signals) -> Risk: {res.risk_level}, Score: {res.risk_score}")
     assert res.risk_level == "LOW"
     assert res.risk_score == 0
+
+    # 8. Boundary tests for restart counts 19, 20, 21 & recommendation non-contradiction
+    for count in [19, 20, 21]:
+        f_b = PodFeatures(
+            pod=f"restart-pod-{count}", namespace="demo",
+            cpu_current=0.01, cpu_average=0.01, cpu_max=0.01, cpu_min=0.01, cpu_trend=0.0,
+            memory_current=1e7, memory_average=1e7, memory_max=1e7, memory_min=1e7, memory_trend=0.0,
+            restart_count=count
+        )
+        res_b = engine.evaluate(f_b, None)
+        assert len(res_b.reasons) > 0
+        assert res_b.recommendation != "All monitored signals are currently within normal ranges."
+        assert "Monitor container restarts" in res_b.recommendation
 
     print("=== Deterministic Unit Tests Passed ===\n")
 

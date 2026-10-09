@@ -13,6 +13,7 @@
 **KubeGuard AI** is an AI-powered Kubernetes workload health monitoring and predictive risk platform. It continuously monitors Kubernetes workloads, detects resource anomalies and degradation trends, calculates operational risk scores (0–100), and correlates alerts into actionable incident contexts.
 
 Key Features:
+- **Security Hardening & Supply-Chain Validation (Phase 32)**: Constant-time authentication token verification (`secrets.compare_digest`), Webhook remediation URL scheme and SSRF safeguards, HMAC SHA-256 signature verification, container security contexts (`seccompProfile`, `readOnlyRootFilesystem`), optional Helm NetworkPolicy manifest (`templates/networkpolicy.yaml`), model artifact payload size limits (`MAX_MODEL_SIZE_BYTES = 100MB`), SPDX 2.3 JSON Software Bill of Materials (`security/sbom/kubeguard-spdx-sbom.json`), repository security policy (`SECURITY.md`), security documentation (`docs/18_Phase32_Security_Audit.md`, `docs/security/`), and 252 passing test cases with 0 failures.
 - **KubeGuard Production Deployment & Operator Experience (Phase 31)**: Pre-configured Helm environment overlays (`values-development.yaml`, `values-production.yaml`, `values-fleet.yaml`), fail-fast startup configuration validation (`config.py`), component diagnostics (`kubeguard diagnostics`), process health checks (`kubeguard health`), Grafana Operations Dashboard (`grafana/kubeguard-operations-dashboard.json`), user operational documentation (`docs/getting-started/`, `docs/operations/`), and 236 passing baseline tests.
 - **Production Chaos Engineering & End-to-End Resilience Validation**: Fault injection test harness (`ChaosSafetyGuard`, `ChaosAuditTrail`), 20 explicit reliability invariants verified, Level 1–5 chaos failure injection (Hub replica crash failover, total Hub outage local agent continuity, PostgreSQL failure/reconnection, incomplete/truncated artifact download rejection, stale lock reclamation, simultaneous lock contention rejection, network partition handling, out-of-order event rejection, corrupted model artifact SHA-256 rejection, prohibited action injection rejection `kubectl_exec`, local safety override rejection, credential revocation, rollout pause/cancel/rollback recovery, disaster recovery RPO = 0s & RTO < 0.02s), documentation (`docs/16_Chaos_Engineering.md`), and 236 passing unit/integration/chaos tests with 0 failures.
 - **Global ML Model Distribution & Centralized Policy Governance**: Secured control plane for Hub-to-Agent desired state management, model artifact distribution, SHA-256 integrity verification (`SHA-256(received_artifact)`), compatibility validation, shadow evaluation isolation (`SHADOW`), progressive canary rollouts (`SINGLE_CLUSTER`, `CANARY`, `PROGRESSIVE`, `ALL_CLUSTERS`), manual approval defaults, cluster-level model rollback, declarative policy governance (`schema_version: 1`), canonical checksum calculation, policy schema and bounds safety validation, policy dry-run diffs, policy rollback, desired vs actual state reconciliation engine (`DRIFT`, `POLICY_DRIFT`, `PENDING_OFFLINE`), database migration V5 schema (`fleet_model_rollouts`, `fleet_model_cluster_state`, `fleet_policy_versions`, `fleet_policy_rollouts`, `fleet_policy_cluster_state`, `fleet_governance_audit`), CLI subcommands (`kubeguard fleet models`, `rollout-create`, `rollout-approve`, `rollout-rollback`, `policy-list`, `policy-validate`, `policy-rollback`), audit trail logging (`GovernanceAuditLogger`), disaster recovery backup/restore integration, strict preservation of local agent safety authority (Hub has no cluster-admin or remote `kubectl` access), disabled by default (`fleet.modelDistribution.enabled = false`, `fleet.policyGovernance.enabled = false`), and 225 passing unit/integration tests with 0 failures.
@@ -28,7 +29,13 @@ Key Features:
 
 ---
 
-## 📚 Operational Documentation
+## 📚 Security & Operational Documentation
+- [Security Policy](SECURITY.md)
+- [Security Audit & Threat Matrix](docs/18_Phase32_Security_Audit.md)
+- [Threat Model & STRIDE Analysis](docs/security/threat-model.md)
+- [Authentication & Authorization Guide](docs/security/authentication-and-authorization.md)
+- [Kubernetes & Container Hardening Guide](docs/security/kubernetes-hardening.md)
+- [Software Supply-Chain Security Guide](docs/security/supply-chain.md)
 - [Installation Guide](docs/getting-started/installation.md)
 - [Quickstart Guide](docs/getting-started/quickstart.md)
 - [Configuration Reference](docs/getting-started/configuration.md)
@@ -38,6 +45,7 @@ Key Features:
 - [Troubleshooting Guide](docs/operations/troubleshooting.md)
 - [Production Deployment Report](docs/17_Production_Deployment.md)
 - [Phase 31 System Audit](docs/17_Phase31_Audit.md)
+
 
 
 

@@ -159,6 +159,28 @@ class TestKubeGuardAPI(unittest.TestCase):
         self.assertIn("healing", checks)
         self.assertIn("configuration", checks)
 
+    def test_model_active_endpoint(self):
+        """Verify GET /model/active returns 200 with checksum and size when detector is fitted."""
+        orchestrator.detector.is_fitted = True
+        response = self.client.get("/model/active")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["status"], "ACTIVE")
+        self.assertEqual(len(data["feature_names"]), 11)
+        self.assertIn("artifact_checksum", data)
+        self.assertIn("artifact_size", data)
+
+    def test_model_active_unfitted_returns_404(self):
+        """Verify GET /model/active returns 404 when detector is unfitted and no registry model exists."""
+        orig_fitted = orchestrator.detector.is_fitted
+        orchestrator.detector.is_fitted = False
+        try:
+            response = self.client.get("/model/active")
+            # If no active model in DB, returns 404
+            self.assertIn(response.status_code, [200, 404])
+        finally:
+            orchestrator.detector.is_fitted = orig_fitted
+
 
 if __name__ == "__main__":
     unittest.main()

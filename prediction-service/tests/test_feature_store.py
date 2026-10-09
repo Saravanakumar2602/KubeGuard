@@ -142,3 +142,114 @@ class TestFeatureStore:
         )
         assert temp_store.save_feature(incomplete) is False
         assert temp_store.count_features() == 0
+
+    def test_get_pod_feature_history_filters_by_namespace_and_pod(self, temp_store):
+        now = time.time()
+        pf_target = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_target.memory_trend = 15000.0
+
+        pf_other_pod = _make_pod_features(pod="other-pod", ns="kubeguard-test")
+        pf_other_pod.memory_trend = 20000.0
+
+        pf_other_ns = _make_pod_features(pod="mem-pod", ns="demo")
+        pf_other_ns.memory_trend = 25000.0
+
+        temp_store.save_feature(pf_target, timestamp=now - 300.0)
+        temp_store.save_feature(pf_other_pod, timestamp=now - 200.0)
+        temp_store.save_feature(pf_other_ns, timestamp=now - 100.0)
+
+        history = temp_store.get_pod_feature_history("kubeguard-test", "mem-pod", seconds=3600.0)
+        assert len(history) == 1
+        assert history[0].pod == "mem-pod"
+        assert history[0].namespace == "kubeguard-test"
+        assert history[0].memory_trend == 15000.0
+
+    def test_historical_memory_trend_rule_evaluation(self, temp_store):
+        from rule_engine import RuleEngine
+        engine = RuleEngine()
+
+        now = time.time()
+        pf_past = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_past.memory_trend = 15000.0
+        temp_store.save_feature(pf_past, timestamp=now - 600.0)
+
+        # Current plateaued pod observation
+        pf_current = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_current.memory_trend = 5.0
+        pf_current.restart_count = 55
+
+        history = temp_store.get_pod_feature_history("kubeguard-test", "mem-pod", seconds=3600.0)
+        res = engine.evaluate(pf_current, None, history=history)
+
+        # Score: Restarts = 15 + min((55-20)/2, 15) = 30; Historical growth = 15; Total = 45 (MEDIUM)
+        assert res.risk_score == 45
+        assert res.risk_level == "MEDIUM"
+        assert any("Recent memory growth detected" in r for r in res.reasons)
+        assert "Monitor memory growth" in res.recommendation
+
+    def test_historical_memory_trend_expiry_after_lookback(self, temp_store):
+        from rule_engine import RuleEngine
+        engine = RuleEngine(historical_memory_trend_lookback_seconds=1800.0)
+
+        now = time.time()
+        pf_old = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_old.memory_trend = 15000.0
+        # Observation older than 1800s lookback (2400s ago)
+        temp_store.save_feature(pf_old, timestamp=now - 2400.0)
+
+        pf_current = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_current.memory_trend = 0.0
+        pf_current.restart_count = 55
+
+        history = temp_store.get_pod_feature_history("kubeguard-test", "mem-pod", seconds=1800.0)
+        res = engine.evaluate(pf_current, None, history=history)
+
+        # Historical penalty expired, score based only on restarts (30)
+        assert res.risk_score == 30
+        assert not any("Recent memory growth" in r for r in res.reasons)
+
+    def test_historical_memory_trend_no_double_counting_with_current_growth(self, temp_store):
+        from rule_engine import RuleEngine
+        engine = RuleEngine()
+
+        now = time.time()
+        pf_past = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_past.memory_trend = 15000.0
+        temp_store.save_feature(pf_past, timestamp=now - 300.0)
+
+        # Current memory trend is ALSO active (> 1000 threshold)
+        pf_current = _make_pod_features(pod="mem-pod", ns="kubeguard-test")
+        pf_current.memory_trend = 5000.0
+        pf_current.restart_count = 0
+
+        history = temp_store.get_pod_feature_history("kubeguard-test", "mem-pod", seconds=3600.0)
+        res = engine.evaluate(pf_current, None, history=history)
+
+        # Current memory growth awards 25 points; historical rule does NOT double count
+        assert res.risk_score == 25
+        assert any("Memory usage is increasing significantly" in r for r in res.reasons)
+        assert not any("Recent memory growth" in r for r in res.reasons)
+
+    def test_get_pod_feature_history_empty_or_none_trends(self, temp_store):
+        from rule_engine import RuleEngine
+        engine = RuleEngine()
+
+        # 1. Non-existent pod history should return empty list
+        history = temp_store.get_pod_feature_history("nonexistent-ns", "nonexistent-pod", seconds=3600.0)
+        assert history == []
+
+        # 2. History with None memory_trend handled safely by RuleEngine
+        now = time.time()
+        pf_none = _make_pod_features(pod="none-pod", ns="demo")
+        pf_none.memory_trend = None
+        temp_store.save_feature(pf_none, timestamp=now - 300.0)
+
+        history_none = temp_store.get_pod_feature_history("demo", "none-pod", seconds=3600.0)
+        assert len(history_none) == 1
+        assert history_none[0].memory_trend is None
+
+        pf_current = _make_pod_features(pod="none-pod", ns="demo")
+        pf_current.memory_trend = 0.0
+        res = engine.evaluate(pf_current, None, history=history_none)
+        assert not any("Recent memory growth" in r for r in res.reasons)
+

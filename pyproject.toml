@@ -1,0 +1,20 @@
+[tool.pyright]
+extraPaths = [
+    "prediction-service/src",
+    "collector-service/src",
+    "feature-service/src"
+]
+
+[tool.pyrefly]
+search-paths = [
+    "prediction-service/src",
+    "collector-service/src",
+    "feature-service/src"
+]
+
+[tool.pytest.ini_options]
+pythonpath = [
+    "prediction-service/src",
+    "collector-service/src",
+    "feature-service/src"
+]

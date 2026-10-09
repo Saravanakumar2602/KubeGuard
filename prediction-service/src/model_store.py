@@ -36,8 +36,12 @@ from storage.artifact_store import ModelArtifactStore, LocalArtifactStore, Datab
 from model_registry import ModelRegistry, ModelState, CURRENT_FEATURE_SCHEMA_VERSION
 
 
+MAX_MODEL_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB maximum model artifact payload size
+
+
 class ModelStore:
     """Manages model artifact serialization, loading, registry metadata tracking, and checksum verification."""
+
 
     def __init__(
         self,
@@ -191,9 +195,20 @@ class ModelStore:
                     kubeguard_model_load_total.labels(result="missing").inc()
                     return None, None
 
+                if len(payload_bytes) > MAX_MODEL_SIZE_BYTES:
+                    logger.error(f"Active model version v{ver} payload size ({len(payload_bytes)} bytes) exceeds maximum limit ({MAX_MODEL_SIZE_BYTES} bytes). Refusing to load.")
+                    kubeguard_model_load_total.labels(result="failure").inc()
+                    return None, None
+
+
                 # 3. Deserialize and validate schema
                 try:
-                    payload = joblib.load(io.BytesIO(payload_bytes))
+                    import warnings
+                    with warnings.catch_warnings(record=True) as w:
+                        warnings.simplefilter("always")
+                        payload = joblib.load(io.BytesIO(payload_bytes))
+                        for warning in w:
+                            logger.info(f"Model load warning for v{ver}: {warning.message}")
                     if isinstance(payload, dict) and "model" in payload and "metadata" in payload:
                         feat_schema = payload["metadata"].get("feature_schema_version", CURRENT_FEATURE_SCHEMA_VERSION)
                         if feat_schema != CURRENT_FEATURE_SCHEMA_VERSION:
@@ -219,7 +234,12 @@ class ModelStore:
             # Fallback to local disk file if registry has no active model yet
             if os.path.exists(self.model_path):
                 try:
-                    payload = joblib.load(self.model_path)
+                    import warnings
+                    with warnings.catch_warnings(record=True) as w:
+                        warnings.simplefilter("always")
+                        payload = joblib.load(self.model_path)
+                        for warning in w:
+                            logger.info(f"Fallback model load warning: {warning.message}")
                     if isinstance(payload, dict) and "model" in payload and "metadata" in payload:
                         logger.info(f"Loaded disk fallback model from {self.model_path}")
                         kubeguard_model_load_total.labels(result="success").inc()

@@ -22,11 +22,50 @@ class SQLiteBackend(DatabaseBackend):
         self.db_path = db_path
         self._lock = threading.Lock()
         self._ensure_parent_directory()
+        self._verify_write_access()
+
+    def _verify_write_access(self) -> None:
+        """Verify that SQLite database path and directory are actually writable by creating and removing a test file."""
+        if self.db_path == ":memory:" or self.db_path.startswith("file::memory:"):
+            return
+        test_path = self.db_path + ".tmp_write_test"
+        try:
+            with open(test_path, "a") as f:
+                f.write("")
+            if os.path.exists(test_path):
+                os.remove(test_path)
+        except Exception as e:
+            uid = os.getuid() if hasattr(os, "getuid") else "unknown"
+            raise PermissionError(
+                f"SQLite backend write verification failed for '{self.db_path}' (UID {uid}): {e}"
+            ) from e
 
     def _ensure_parent_directory(self) -> None:
         db_dir = os.path.dirname(os.path.abspath(self.db_path))
         if db_dir and not os.path.exists(db_dir):
             os.makedirs(db_dir, exist_ok=True)
+
+        # Validate write access on parent directory
+        if db_dir and os.path.exists(db_dir) and not os.access(db_dir, os.W_OK):
+            uid = os.getuid() if hasattr(os, "getuid") else "unknown"
+            raise PermissionError(
+                f"SQLite parent directory '{db_dir}' is not writable by current process UID {uid}."
+            )
+
+        # Validate write access on existing SQLite database file
+        if os.path.exists(self.db_path):
+            if not os.access(self.db_path, os.W_OK):
+                try:
+                    os.chmod(self.db_path, 0o664)
+                except Exception as e:
+                    logger.warning(
+                        f"Could not update permissions on '{self.db_path}': {e}"
+                    )
+                if not os.access(self.db_path, os.W_OK):
+                    uid = os.getuid() if hasattr(os, "getuid") else "unknown"
+                    raise PermissionError(
+                        f"SQLite database file '{self.db_path}' is not writable by current process UID {uid}."
+                    )
 
     @property
     def backend_type(self) -> str:

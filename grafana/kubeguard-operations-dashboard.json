@@ -289,13 +289,50 @@
     {
       "collapsed": false,
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 31 },
+      "id": 500,
+      "title": "Section E — SRE Observability & Service Health",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 32 },
+      "id": 16,
+      "title": "API Availability & 5xx Error Rate",
+      "type": "timeseries",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "(sum(rate(kubeguard_http_requests_total{status=~\"5..\"}[5m])) / sum(rate(kubeguard_http_requests_total[5m]))) * 100 or vector(0)",
+          "legendFormat": "5xx Error Rate (%)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 32 },
+      "id": 17,
+      "title": "Database Transaction & Query Latency (p95)",
+      "type": "timeseries",
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.95, sum(rate(kubeguard_database_transaction_duration_seconds_bucket[5m])) by (le)) or vector(0)",
+          "legendFormat": "DB p95 Latency (s)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 38 },
       "id": 600,
       "title": "Section F — Recovery & Audit",
       "type": "row"
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 32 },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 39 },
       "id": 15,
       "title": "Backup, Restore & Lock Acquisition Telemetry",
       "type": "timeseries",
@@ -323,5 +360,5 @@
   ],
   "schemaVersion": 38,
   "style": "dark",
-  "version": 1
+  "version": 2
 }

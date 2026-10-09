@@ -26,6 +26,8 @@ class KubeGuardConfig:
         default_factory=lambda: os.environ.get("FEATURE_STORE_PATH", "/data/kubeguard.db")
     )
     feature_retention_days: int = 7
+    historical_memory_trend_lookback_seconds: float = 3600.0
+    historical_memory_trend_weight: int = 15
     model_path: str = field(
         default_factory=lambda: os.environ.get("MODEL_PATH", "/data/kubeguard-isolation-forest.joblib")
     )
@@ -320,12 +322,30 @@ class KubeGuardConfig:
         raw_fleet_ap = os.environ.get("FLEET_ROLLOUT_AUTO_PROMOTION", "false").strip().lower()
         fleet_rollout_auto_promotion = raw_fleet_ap in {"true", "1", "yes"}
 
+        raw_hist_lookback = os.environ.get("HISTORICAL_MEMORY_TREND_LOOKBACK_SECONDS", "3600")
+        try:
+            hist_lookback = float(raw_hist_lookback)
+            if hist_lookback <= 0:
+                raise ValueError
+        except ValueError:
+            hist_lookback = 3600.0
+
+        raw_hist_weight = os.environ.get("HISTORICAL_MEMORY_TREND_WEIGHT", "15")
+        try:
+            hist_weight = int(raw_hist_weight)
+            if hist_weight < 0:
+                raise ValueError
+        except ValueError:
+            hist_weight = 15
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
             monitor_interval_seconds=monitor_interval,
             feature_store_path=os.environ.get("FEATURE_STORE_PATH", "/data/kubeguard.db"),
             feature_retention_days=retention_days,
+            historical_memory_trend_lookback_seconds=hist_lookback,
+            historical_memory_trend_weight=hist_weight,
             model_path=os.environ.get("MODEL_PATH", "/data/kubeguard-isolation-forest.joblib"),
             min_training_samples=min_samples,
             model_retrain_interval_seconds=retrain_interval,
