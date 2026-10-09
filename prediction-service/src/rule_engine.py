@@ -107,6 +107,10 @@ class RuleEngine:
             if features.restart_count >= self.restart_critical_threshold:
                 reasons.append(f"Pod has restarted multiple times (restarts: {features.restart_count}).")
                 score += self.restart_weight
+                # Additional scaling for severe restart storms (> 20 restarts)
+                if features.restart_count >= 20:
+                    extra_restart_penalty = min(int((features.restart_count - 20) / 2), 15)
+                    score += extra_restart_penalty
             elif features.restart_count >= self.restart_warning_threshold:
                 reasons.append(f"Pod has restarted (restarts: {features.restart_count}).")
                 # Warning restart gets partial restart penalty (e.g. 5 points)
@@ -137,7 +141,7 @@ class RuleEngine:
 
     def _generate_recommendation(self, risk_level: str, reasons: List[str]) -> str:
         """Translate triggered reasons into a human-readable recommendation."""
-        if risk_level == "LOW":
+        if not reasons:
             return "All monitored signals are currently within normal ranges."
 
         has_cpu = any("CPU" in r for r in reasons)
@@ -158,7 +162,7 @@ class RuleEngine:
 
             return " ".join(rec_parts)
 
-        else:  # MEDIUM
+        elif risk_level == "MEDIUM":
             rec_parts = []
             if has_cpu:
                 rec_parts.append("Monitor CPU usage and investigate the workload if the trend continues.")
@@ -169,6 +173,20 @@ class RuleEngine:
 
             if not rec_parts:
                 rec_parts.append("Monitor pod resource metrics and verify baseline behavior.")
+
+            return " ".join(rec_parts)
+
+        else:  # LOW with reasons
+            rec_parts = []
+            if has_restarts:
+                rec_parts.append("Monitor container restarts and review application events.")
+            if has_memory:
+                rec_parts.append("Monitor memory trends and verify workload allocation.")
+            if has_cpu:
+                rec_parts.append("Monitor CPU usage trends and verify workload stability.")
+
+            if not rec_parts:
+                rec_parts.append("All monitored signals are currently within normal ranges.")
 
             return " ".join(rec_parts)
 

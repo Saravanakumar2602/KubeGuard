@@ -777,6 +777,33 @@ def model_active():
     """Retrieve detailed ModelVersionRecord for the currently ACTIVE model version."""
     active = orchestrator.model_store.registry.get_active_model()
     if not active:
+        if orchestrator.detector.is_fitted:
+            rec = orchestrator.model_store.registry.get_model(orchestrator.detector.model_version)
+            if rec:
+                return rec.to_dict()
+            meta = orchestrator.model_store.get_metadata() or {}
+            return {
+                "model_version": meta.get("model_version", orchestrator.detector.model_version),
+                "status": "ACTIVE",
+                "feature_schema_version": "v1",
+                "algorithm": "IsolationForest",
+                "trained_at": meta.get("trained_at", orchestrator.detector.trained_at or "unknown"),
+                "trained_at_timestamp": meta.get("trained_at_timestamp", time.time()),
+                "training_sample_count": meta.get("training_sample_count", orchestrator.detector.training_sample_count),
+                "model_source": meta.get("model_source", orchestrator.detector.model_source),
+                "contamination": 0.1,
+                "random_state": 42,
+                "feature_names": meta.get("feature_names", [
+                    "cpu_current", "cpu_average", "cpu_max", "cpu_min", "cpu_trend",
+                    "memory_current", "memory_average", "memory_max", "memory_min", "memory_trend",
+                    "restart_count"
+                ]),
+                "artifact_checksum": "",
+                "artifact_size": 0,
+                "artifact_path": orchestrator.config.model_path,
+                "created_at": time.time(),
+                "updated_at": time.time(),
+            }
         raise HTTPException(status_code=404, detail="No active model version currently registered.")
     return active.to_dict()
 

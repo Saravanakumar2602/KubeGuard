@@ -22,6 +22,21 @@ class SQLiteBackend(DatabaseBackend):
         self.db_path = db_path
         self._lock = threading.Lock()
         self._ensure_parent_directory()
+        self._verify_write_access()
+
+    def _verify_write_access(self) -> None:
+        """Verify that SQLite database path and directory are actually writable by creating and removing a test file."""
+        test_path = self.db_path + ".tmp_write_test"
+        try:
+            with open(test_path, "a") as f:
+                f.write("")
+            if os.path.exists(test_path):
+                os.remove(test_path)
+        except Exception as e:
+            uid = os.getuid() if hasattr(os, "getuid") else "unknown"
+            raise PermissionError(
+                f"SQLite backend write verification failed for '{self.db_path}' (UID {uid}): {e}"
+            ) from e
 
     def _ensure_parent_directory(self) -> None:
         db_dir = os.path.dirname(os.path.abspath(self.db_path))
