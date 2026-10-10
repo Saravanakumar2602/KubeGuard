@@ -243,11 +243,34 @@ class ModelStore:
                     if isinstance(payload, dict) and "model" in payload and "metadata" in payload:
                         logger.info(f"Loaded disk fallback model from {self.model_path}")
                         kubeguard_model_load_total.labels(result="success").inc()
+
+                        # Auto-register disk fallback model into database registry so persistence tables are populated
+                        # Double-check that no active model exists or was promoted concurrently
+                        if self.registry.get_active_model() is None:
+                            try:
+                                disk_meta = payload["metadata"]
+                                ver = disk_meta.get("model_version", 1)
+                                buf = io.BytesIO()
+                                joblib.dump(payload, buf)
+                                raw_bytes = buf.getvalue()
+                                self.registry.register_model(
+                                    version=ver,
+                                    metadata=disk_meta,
+                                    artifact_bytes=raw_bytes,
+                                    status=ModelState.ACTIVE.value,
+                                    promoted_by="disk-fallback-loader",
+                                )
+                                logger.info(f"Auto-registered disk fallback model v{ver} into database ModelRegistry as ACTIVE.")
+                            except Exception as reg_err:
+                                logger.warning(f"Could not auto-register disk fallback model in database registry: {reg_err}")
+
+
                         return payload["model"], payload["metadata"]
                 except Exception as disk_e:
                     logger.error(f"Error loading fallback model from {self.model_path}: {disk_e}")
                     kubeguard_model_load_total.labels(result="failure").inc()
                     return None, None
+
 
             kubeguard_model_load_total.labels(result="missing").inc()
             return None, None
