@@ -8,7 +8,7 @@ from typing import Optional
 
 import typer
 
-from kubeguard_cli.utils.output import console, print_error, print_json, print_table
+from kubeguard_cli.utils.output import console, print_error, print_json, print_table, print_success
 
 backup_app = typer.Typer(
     name="backup",
@@ -21,6 +21,8 @@ backup_app = typer.Typer(
 def create(
     output_dir: str = typer.Option(".", "--output-dir", "-o", help="Directory where backup package ZIP is saved."),
     db_path: str = typer.Option("kubeguard.db", "--db-path", help="Path to SQLite database file (if using SQLite)."),
+    retention_count: Optional[int] = typer.Option(None, "--retention-count", help="Number of recent backup archives to retain."),
+    external_sync: Optional[str] = typer.Option(None, "--external-sync-command", help="Command template for syncing backup off-site (executed with shell=False)."),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Create a verified ZIP backup package of KubeGuard database and model artifacts."""
@@ -31,13 +33,17 @@ def create(
         backend = SQLiteBackend(db_path=db_path)
         engine = BackupRestoreEngine(backend=backend)
 
-        zip_path, meta = engine.create_backup(output_dir=output_dir)
+        zip_path, meta = engine.create_backup(
+            output_dir=output_dir,
+            retention_count=retention_count,
+            external_sync_command=external_sync,
+        )
 
         if as_json:
             print_json(meta.to_dict())
             return
 
-        console.print(f"\n[bold green]✓ Backup package successfully created![/bold green]")
+        print_success("Backup package successfully created!")
         console.print(f"[bold]Backup ID:[/bold] {meta.backup_id}")
         console.print(f"[bold]Archive Path:[/bold] {zip_path}")
         console.print(f"[bold]SHA-256 Checksum:[/bold] {meta.checksum_sha256}")
@@ -72,10 +78,12 @@ def verify(
                 "metadata": meta.to_dict() if meta else None,
             }
             print_json(out)
+            if not is_valid:
+                sys.exit(1)
             return
 
         if is_valid and meta:
-            console.print(f"\n[bold green]✓ Backup archive integrity verified successfully![/bold green]")
+            print_success("Backup archive integrity verified successfully!")
             console.print(f"[bold]Backup ID:[/bold] {meta.backup_id}")
             console.print(f"[bold]Created At:[/bold] {meta.created_at_iso}")
             console.print(f"[bold]App Version:[/bold] {meta.app_version}")
@@ -95,6 +103,7 @@ def restore(
     backup_path: str = typer.Argument(..., help="Path to the backup ZIP file to restore."),
     db_path: str = typer.Option("kubeguard.db", "--db-path", help="Path to SQLite database file."),
     force: bool = typer.Option(False, "--force", help="Must be supplied to confirm explicit database restoration."),
+    as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Restore database state and model artifacts from a verified backup package."""
     if not force:
@@ -110,8 +119,14 @@ def restore(
 
         success, message = engine.restore_backup(backup_path, force=True)
 
+        if as_json:
+            print_json({"success": success, "message": message, "target_db_path": db_path})
+            if not success:
+                sys.exit(1)
+            return
+
         if success:
-            console.print(f"\n[bold green]✓ Database restore completed successfully![/bold green]")
+            print_success("Database restore completed successfully!")
             console.print(f"[dim]{message}[/dim]\n")
         else:
             print_error(f"Database restore failed: {message}")
