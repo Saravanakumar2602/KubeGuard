@@ -1,6 +1,6 @@
 # KubeGuard CLI
 
-Command-line interface for installing, inspecting, and operating KubeGuard AI.
+Command-line interface for installing, inspecting, diagnosing, and operating KubeGuard AI.
 
 ---
 
@@ -18,11 +18,10 @@ Command-line interface for installing, inspecting, and operating KubeGuard AI.
 
 ## Installation
 
-From the KubeGuard repository root:
+Install from PyPI:
 
 ```bash
-cd cli
-pip install .
+pip install kubeguard-cli
 ```
 
 Verify:
@@ -31,23 +30,31 @@ Verify:
 kubeguard --help
 ```
 
-Development install (with test dependencies):
+Development install (from repository root):
 
 ```bash
+cd cli
 pip install -e ".[dev]"
 ```
 
 ---
 
-## Commands
+## Commands Summary
 
 | Command | Description |
 |---------|-------------|
-| `kubeguard version` | Show CLI and app version |
-| `kubeguard install` | Install KubeGuard into a Kubernetes cluster |
-| `kubeguard status` | Show current installation and runtime status |
-| `kubeguard pods` | Display pod risk scores |
-| `kubeguard alerts` | Display active KubeGuard alerts |
+| `kubeguard version` | Show CLI and application version |
+| `kubeguard install` | Install KubeGuard into a Kubernetes cluster using Helm |
+| `kubeguard status` | Show current KubeGuard installation status |
+| `kubeguard health` | Report health of KubeGuard API and core dependencies |
+| `kubeguard diagnostics` | Perform detailed diagnostic checks across all platform components |
+| `kubeguard pods` | Display pod risk scores and feature telemetry |
+| `kubeguard alerts` | Display active KubeGuard alerts from Alertmanager |
+| `kubeguard incidents` | Inspect correlated incident contexts, timelines, and alert signals |
+| `kubeguard healing` | Inspect auto-healing configuration, status, and execution history |
+| `kubeguard model` | Inspect model registry, active version, history, and trigger rollback |
+| `kubeguard backup` | Create, verify, and restore KubeGuard database and ML model backups |
+| `kubeguard fleet` | Inspect multi-cluster fleet registry, cluster heartbeats, and aggregated incidents |
 | `kubeguard uninstall` | Remove the KubeGuard Helm release |
 
 ---
@@ -58,8 +65,9 @@ These options apply to every command:
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--context TEXT` | current-context | Kubernetes context |
-| `--namespace TEXT` | `kubeguard` | KubeGuard namespace |
+| `--context TEXT` | current-context | Kubernetes context (`KUBEGUARD_CONTEXT`) |
+| `--namespace TEXT`, `-n` | `kubeguard` | KubeGuard namespace (`KUBEGUARD_NAMESPACE`) |
+| `--token TEXT` | None | API authentication token (`KUBEGUARD_API_TOKEN`) |
 
 Example:
 
@@ -69,71 +77,105 @@ kubeguard --context kind-kubeguard status
 
 ---
 
-## Examples
+## Command Details & Usage Examples
 
-### Install KubeGuard
+### 1. Installation & Status
 
 ```bash
 # Default install
 kubeguard install
 
-# Custom monitoring interval and namespaces
+# Custom interval and namespaces
 kubeguard install --interval 60 --namespaces demo,kubeguard-test
 
-# Specify a non-default namespace
-kubeguard install --namespace my-kubeguard
-
-# Point to chart explicitly
-kubeguard install --chart-path /path/to/helm/kubeguard
-```
-
-### Check Status
-
-```bash
+# Check status
 kubeguard status
-
-# JSON output
 kubeguard status --json
 ```
 
-### View Pod Risk Scores
+### 2. Diagnostics & Health
 
 ```bash
-# All pods
+# Basic health check
+kubeguard health
+
+# Full platform diagnostics
+kubeguard diagnostics
+kubeguard diagnostics --json
+```
+
+### 3. Pod Risk Scores & Telemetry
+
+```bash
+# View all monitored pods
 kubeguard pods
 
-# Filter by namespace
-kubeguard pods --namespace demo
-
-# Filter by risk level
-kubeguard pods --risk high
-
-# Combined
-kubeguard pods --namespace kubeguard-test --risk high
-
-# JSON output
+# Filter by namespace or risk level
+kubeguard pods --namespace demo --risk high
 kubeguard pods --json
 ```
 
-### View Active Alerts
+### 4. Active Alerts & Incidents
 
 ```bash
+# View active alerts
 kubeguard alerts
 
-# JSON output
-kubeguard alerts --json
-
-# Custom Alertmanager service name
-kubeguard alerts --alertmanager-svc my-alertmanager --alertmanager-ns monitoring
+# View incident timeline and correlated signals
+kubeguard incidents list
+kubeguard incidents detail --incident-id INC-20261010-001
 ```
 
-### Uninstall
+### 5. ML Model Registry Management
 
 ```bash
-# Interactive confirmation
-kubeguard uninstall
+# View active ML model status (version, algorithm, checksum, persistence status)
+kubeguard model status
 
-# Skip confirmation
+# List model version history
+kubeguard model list
+
+# Rollback active model to a target version
+kubeguard model rollback --target-version 55
+```
+
+### 6. Auto-Healing Controls
+
+```bash
+# View auto-healing status and safeguards
+kubeguard healing status
+
+# View auto-healing action history
+kubeguard healing history
+```
+
+### 7. Backup & Disaster Recovery
+
+```bash
+# Create atomic database and ML model backup
+kubeguard backup create --output-dir /data/backups
+
+# Verify backup archive integrity
+kubeguard backup verify --archive /data/backups/kubeguard-backup.zip
+
+# Restore from backup archive
+kubeguard backup restore --archive /data/backups/kubeguard-backup.zip --force
+```
+
+### 8. Multi-Cluster Fleet Management
+
+```bash
+# List registered clusters in fleet
+kubeguard fleet list
+
+# View fleet cluster status and heartbeats
+kubeguard fleet status
+```
+
+### 9. Uninstall
+
+```bash
+# Uninstall KubeGuard Helm release
 kubeguard uninstall --yes
 ```
 
@@ -142,92 +184,29 @@ kubeguard uninstall --yes
 ## Multi-Context Usage
 
 ```bash
-# Use a specific context for every command
-kubeguard --context kind-kubeguard-fresh status
+kubeguard --context kind-kubeguard status
 kubeguard --context kind-kubeguard pods
 kubeguard --context kind-kubeguard alerts
 ```
 
-The `--context` flag only affects the duration of the command. Your default
-context is never permanently changed.
-
----
-
-## Configuration Options (install)
-
-| Option | Helm Value | Default |
-|--------|-----------|---------|
-| `--interval N` | `monitoring.intervalSeconds` | `30` |
-| `--namespaces TEXT` | `monitoring.namespaces` | `demo,kubeguard-test` |
+The `--context` flag only affects the duration of the command. Your default context is never permanently changed.
 
 ---
 
 ## API Access
 
-The CLI does **not** require a public endpoint. All API access uses transient
-`kubectl port-forward` tunnels:
+The CLI does **not** require a public endpoint. All API access uses transient `kubectl port-forward` tunnels:
 
-- `kubeguard status` → `svc/kubeguard:8000` (`/health`)
+- `kubeguard status` / `health` → `svc/kubeguard:8000` (`/health`)
 - `kubeguard pods` → `svc/kubeguard:8000` (`/metrics`)
+- `kubeguard model` → `svc/kubeguard:8000` (`/model/active`, `/model/history`)
+- `kubeguard incidents` → `svc/kubeguard:8000` (`/incidents`)
 - `kubeguard alerts` → `svc/kube-prometheus-stack-alertmanager:9093` (`/api/v2/alerts`)
 
-Tunnels are opened for the duration of the command and then closed.
+Tunnels are opened automatically for the duration of the command and closed cleanly afterward.
 
 ---
 
-## Troubleshooting
+## License
 
-### `kubectl` or `helm` not found
-
-```
-Error: kubectl is not installed or not on PATH.
-```
-
-Install kubectl: https://kubernetes.io/docs/tasks/tools/  
-Install Helm: https://helm.sh/docs/intro/install/
-
-### Cluster unreachable
-
-```
-Error: Kubernetes cluster is unreachable.
-```
-
-Check: `kubectl cluster-info --context <your-context>`
-
-### KubeGuard not installed
-
-```
-KubeGuard is not installed in namespace 'kubeguard'.
-Run kubeguard install to install.
-```
-
-### Port-forward timeout
-
-The pod may still be initializing. Wait 30 seconds and retry. Check:
-
-```bash
-kubectl get pods -n kubeguard
-kubectl logs -n kubeguard deployment/kubeguard --tail=20
-```
-
-### Alertmanager not found
-
-If using a custom Prometheus stack name:
-
-```bash
-kubeguard alerts \
-  --alertmanager-svc my-alertmanager-svc \
-  --alertmanager-ns monitoring
-```
-
----
-
-## Running Tests
-
-```bash
-cd cli
-pip install -e ".[dev]"
-pytest kubeguard_cli/tests/ -v
-```
-
-All tests mock subprocess calls — no Kubernetes cluster is required.
+MIT License — Copyright (c) KubeGuard AI Team.

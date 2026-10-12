@@ -2,19 +2,22 @@
 extraPaths = [
     "prediction-service/src",
     "collector-service/src",
-    "feature-service/src"
+    "feature-service/src",
+    "cli"
 ]
 
 [tool.pyrefly]
-search-paths = [
+search-path = [
     "prediction-service/src",
     "collector-service/src",
-    "feature-service/src"
+    "feature-service/src",
+    "cli"
 ]
 
 [tool.pytest.ini_options]
 pythonpath = [
     "prediction-service/src",
     "collector-service/src",
-    "feature-service/src"
+    "feature-service/src",
+    "cli"
 ]

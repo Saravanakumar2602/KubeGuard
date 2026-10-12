@@ -120,14 +120,56 @@ class ModelRegistry:
         # Initial insert uses status passed in (e.g., CANDIDATE or VALIDATED)
         initial_status = ModelState.VALIDATED.value if status == ModelState.ACTIVE.value else status
 
-        query_upsert = """
-        INSERT INTO model_versions (
-            model_version, status, feature_schema_version, algorithm, trained_at,
-            trained_at_timestamp, training_sample_count, model_source, contamination,
-            random_state, feature_names, artifact_checksum, artifact_size, artifact_path,
-            created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """
+        if self.backend.backend_type == "postgresql":
+            query_upsert = """
+            INSERT INTO model_versions (
+                model_version, status, feature_schema_version, algorithm, trained_at,
+                trained_at_timestamp, training_sample_count, model_source, contamination,
+                random_state, feature_names, artifact_checksum, artifact_size, artifact_path,
+                created_at, updated_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (model_version) DO UPDATE SET
+                status = EXCLUDED.status,
+                feature_schema_version = EXCLUDED.feature_schema_version,
+                algorithm = EXCLUDED.algorithm,
+                trained_at = EXCLUDED.trained_at,
+                trained_at_timestamp = EXCLUDED.trained_at_timestamp,
+                training_sample_count = EXCLUDED.training_sample_count,
+                model_source = EXCLUDED.model_source,
+                contamination = EXCLUDED.contamination,
+                random_state = EXCLUDED.random_state,
+                feature_names = EXCLUDED.feature_names,
+                artifact_checksum = EXCLUDED.artifact_checksum,
+                artifact_size = EXCLUDED.artifact_size,
+                artifact_path = EXCLUDED.artifact_path,
+                updated_at = EXCLUDED.updated_at
+            """
+        else:
+            query_upsert = """
+            INSERT INTO model_versions (
+                model_version, status, feature_schema_version, algorithm, trained_at,
+                trained_at_timestamp, training_sample_count, model_source, contamination,
+                random_state, feature_names, artifact_checksum, artifact_size, artifact_path,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (model_version) DO UPDATE SET
+                status = EXCLUDED.status,
+                feature_schema_version = EXCLUDED.feature_schema_version,
+                algorithm = EXCLUDED.algorithm,
+                trained_at = EXCLUDED.trained_at,
+                trained_at_timestamp = EXCLUDED.trained_at_timestamp,
+                training_sample_count = EXCLUDED.training_sample_count,
+                model_source = EXCLUDED.model_source,
+                contamination = EXCLUDED.contamination,
+                random_state = EXCLUDED.random_state,
+                feature_names = EXCLUDED.feature_names,
+                artifact_checksum = EXCLUDED.artifact_checksum,
+                artifact_size = EXCLUDED.artifact_size,
+                artifact_path = EXCLUDED.artifact_path,
+                updated_at = EXCLUDED.updated_at
+            """
+
+
         self.backend.execute(
             query_upsert,
             (
@@ -149,6 +191,7 @@ class ModelRegistry:
                 now,
             ),
         )
+
 
         record = ModelVersionRecord(
             model_version=version,

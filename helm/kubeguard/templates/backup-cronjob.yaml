@@ -1,0 +1,79 @@
+# Note on Storage Boundaries:
+# Backups stored locally in /data/backups on kubeguard-pvc protect against application-level data corruption
+# or accidental state loss, but do NOT protect against the loss of the underlying PVC itself.
+# To protect against PVC loss, configure externalSyncCommand (e.g., s3/gcs sync) or replicate backups off-site.
+{{- if .Values.backup.cronjob.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "kubeguard.fullname" . }}-backup
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kubeguard.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.cronjob.schedule | quote }}
+  concurrencyPolicy: {{ .Values.backup.cronjob.concurrencyPolicy | default "Forbid" }}
+  successfulJobsHistoryLimit: {{ .Values.backup.cronjob.successfulJobsHistoryLimit | default 3 }}
+  failedJobsHistoryLimit: {{ .Values.backup.cronjob.failedJobsHistoryLimit | default 3 }}
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            {{- include "kubeguard.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          {{- if .Values.podSecurityContext.enabled }}
+          securityContext:
+            runAsNonRoot: {{ .Values.podSecurityContext.runAsNonRoot }}
+            runAsUser: {{ .Values.podSecurityContext.runAsUser }}
+            runAsGroup: {{ .Values.podSecurityContext.runAsGroup }}
+            fsGroup: {{ .Values.podSecurityContext.fsGroup }}
+          {{- end }}
+          containers:
+          - name: backup-runner
+            image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+            imagePullPolicy: {{ .Values.image.pullPolicy }}
+            command:
+            - python
+            - -m
+            - kubeguard_cli.main
+            - backup
+            - create
+            - --output-dir
+            - {{ .Values.backup.cronjob.outputDir | default "/data/backups" | quote }}
+            - --db-path
+            - {{ .Values.persistence.featureStorePath | default "/data/kubeguard.db" | quote }}
+            {{- if .Values.backup.cronjob.retentionCount }}
+            - --retention-count
+            - {{ .Values.backup.cronjob.retentionCount | quote }}
+            {{- end }}
+            {{- if .Values.backup.cronjob.externalSyncCommand }}
+            - --external-sync-command
+            - {{ .Values.backup.cronjob.externalSyncCommand | quote }}
+            {{- end }}
+            env:
+            - name: PYTHONPATH
+              value: "/app/collector-service/src:/app/feature-service/src:/app/prediction-service/src:/app/cli"
+            {{- if .Values.securityContext.enabled }}
+            securityContext:
+              allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
+              readOnlyRootFilesystem: false
+              capabilities:
+                drop:
+                - ALL
+              seccompProfile:
+                type: {{ .Values.securityContext.seccompProfile.type }}
+            {{- end }}
+            resources:
+              {{- toYaml .Values.backup.cronjob.resources | nindent 14 }}
+            volumeMounts:
+            - name: data-volume
+              mountPath: /data
+          volumes:
+          - name: data-volume
+            persistentVolumeClaim:
+              claimName: {{ if .Values.persistence.enabled }}{{ include "kubeguard.fullname" . }}-pvc{{ else }}"kubeguard-pvc"{{ end }}
+{{- end }}

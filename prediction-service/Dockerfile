@@ -11,9 +11,13 @@ RUN pip install --default-timeout=1000 --no-cache-dir -r /app/prediction-service
 COPY collector-service/src /app/collector-service/src
 COPY feature-service/src /app/feature-service/src
 COPY prediction-service/src /app/prediction-service/src
+COPY cli /app/cli
 
-# Set PYTHONPATH so prediction-service can find sibling modules
-ENV PYTHONPATH="/app/collector-service/src:/app/feature-service/src:/app/prediction-service/src"
+# Install CLI package
+RUN pip install --no-cache-dir /app/cli
+
+# Set PYTHONPATH so prediction-service and CLI can find sibling modules
+ENV PYTHONPATH="/app/collector-service/src:/app/feature-service/src:/app/prediction-service/src:/app/cli"
 
 # Create non-root application user and ensure data volume directory permissions
 RUN groupadd -g 10001 kubeguard && \

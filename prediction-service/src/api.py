@@ -794,7 +794,9 @@ def model_active():
         if orchestrator.detector.is_fitted:
             rec = orchestrator.model_store.registry.get_model(orchestrator.detector.model_version)
             if rec and rec.artifact_checksum and rec.artifact_size > 0:
-                return rec.to_dict()
+                d = rec.to_dict()
+                d["registry_persisted"] = True
+                return d
             meta = orchestrator.model_store.get_metadata() or {}
             m_path = orchestrator.config.model_path
             checksum = ""
@@ -809,13 +811,14 @@ def model_active():
 
             return {
                 "model_version": meta.get("model_version", orchestrator.detector.model_version),
-                "status": "ACTIVE",
+                "status": "DISK_FALLBACK",
+                "registry_persisted": False,
                 "feature_schema_version": "v1",
                 "algorithm": "IsolationForest",
                 "trained_at": meta.get("trained_at", orchestrator.detector.trained_at or "unknown"),
                 "trained_at_timestamp": meta.get("trained_at_timestamp", time.time()),
                 "training_sample_count": meta.get("training_sample_count", orchestrator.detector.training_sample_count),
-                "model_source": meta.get("model_source", orchestrator.detector.model_source),
+                "model_source": "disk-fallback",
                 "contamination": 0.1,
                 "random_state": 42,
                 "feature_names": meta.get("feature_names", [
@@ -830,7 +833,10 @@ def model_active():
                 "updated_at": time.time(),
             }
         raise HTTPException(status_code=404, detail="No active model version currently registered.")
-    return active.to_dict()
+    res = active.to_dict()
+    res["registry_persisted"] = True
+    return res
+
 
 
 @app.get("/model/history", summary="Query model version history", dependencies=[Depends(verify_api_token)])
