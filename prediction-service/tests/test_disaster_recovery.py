@@ -571,6 +571,42 @@ def test_16_cronjob_security_context_and_resource_limits():
     assert "memory: 256Mi" in res_enabled
 
 
+def test_17_cronjob_command_cli_argument_compatibility(tmp_path, test_db_path):
+    """Verify rendered CronJob command flags strictly match supported CLI options and execute successfully."""
+    import yaml
+    res_enabled = subprocess.check_output(
+        ["helm", "template", "kubeguard", "./helm/kubeguard", "--set", "backup.cronjob.enabled=true"],
+        text=True,
+    )
+    docs = [d for d in yaml.safe_load_all(res_enabled) if d and d.get("kind") == "CronJob"]
+    assert len(docs) == 1
+    cronjob = docs[0]
+    container = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+    cmd = container["command"]
+
+    # Verify exact CLI entry point structure
+    assert cmd[:5] == ["python", "-m", "kubeguard_cli.main", "backup", "create"]
+
+    # Verify supported flags
+    assert "--output-dir" in cmd
+    assert "--db-path" in cmd
+    assert "--retention-count" in cmd
+
+    # Verify no obsolete or unsupported flags
+    assert "--backup-dir" not in cmd
+    assert "--retention" not in cmd
+
+    # Test executing the exact command structure via Typer CliRunner using a synthetic test dir
+    runner = CliRunner()
+    backup_dir = str(tmp_path / "cronjob_test_backups")
+    os.makedirs(backup_dir, exist_ok=True)
+
+    cli_args = ["backup", "create", "--output-dir", backup_dir, "--db-path", test_db_path, "--retention-count", "7"]
+    result = runner.invoke(cli_app, cli_args)
+    assert result.exit_code == 0
+    assert "Backup package successfully created" in result.stdout
+
+
 def test_cli_backup_commands(tmp_path, test_db_path):
     runner = CliRunner()
     backup_dir = str(tmp_path / "cli_backups")

@@ -106,7 +106,7 @@ helm template kubeguard ./helm/kubeguard --set backup.cronjob.enabled=true
 - **Result:**
   - CronJob `kubeguard-backup` is rendered with `schedule: "0 2 * * *"`.
   - Image tag: `ghcr.io/saravanakumar2602/kubeguard-prediction-service:v1.1.0-phase35`.
-  - Container Command: `["python", "-m", "kubeguard_cli.main", "backup", "create", "--db-path", "/data/kubeguard.db", "--backup-dir", "/data/backups", "--retention", "7"]`.
+  - Container Command: `["python", "-m", "kubeguard_cli.main", "backup", "create", "--output-dir", "/data/backups", "--db-path", "/data/kubeguard.db", "--retention-count", "7"]`.
   - Security Context: `runAsUser: 10001`, `runAsGroup: 10001`, `runAsNonRoot: true`.
   - Resources: Requests `cpu: 50m`, `memory: 64Mi`; Limits `cpu: 200m`, `memory: 256Mi`.
   - Volume Mount: Mounted to `kubeguard-pvc` at `/data` (`subPath: data`).
