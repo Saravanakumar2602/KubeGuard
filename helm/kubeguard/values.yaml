@@ -9,7 +9,7 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/saravanakumar2602/kubeguard-prediction-service
-  tag: "v1.1.0-phase34.4"
+  tag: "v1.1.0-phase35"
   pullPolicy: IfNotPresent
 
 auth:

@@ -9,3 +9,5 @@ joblib
 PyYAML
 psycopg2-binary
 kubernetes
+typer>=0.12
+rich>=13

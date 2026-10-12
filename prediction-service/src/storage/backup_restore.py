@@ -203,7 +203,7 @@ class BackupRestoreEngine:
                 backup_id=b_id,
                 created_at=now,
                 created_at_iso=iso_time,
-                app_version=os.environ.get("APP_VERSION", os.environ.get("KUBEGUARD_APP_VERSION", "v1.1.0-phase34.4")),
+                app_version=os.environ.get("APP_VERSION", os.environ.get("KUBEGUARD_APP_VERSION", "v1.1.0-phase35")),
                 schema_version=schema_version,
                 backend_type=self.backend.backend_type,
                 active_model_version=active_ver,
