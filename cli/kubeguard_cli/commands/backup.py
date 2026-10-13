@@ -27,8 +27,12 @@ def create(
 ) -> None:
     """Create a verified ZIP backup package of KubeGuard database and model artifacts."""
     try:
-        from storage.sqlite_backend import SQLiteBackend
-        from storage.backup_restore import BackupRestoreEngine
+        try:
+            from kubeguard_cli.storage.sqlite_backend import SQLiteBackend
+            from kubeguard_cli.storage.backup_restore import BackupRestoreEngine
+        except ImportError:
+            from storage.sqlite_backend import SQLiteBackend
+            from storage.backup_restore import BackupRestoreEngine
 
         backend = SQLiteBackend(db_path=db_path)
         engine = BackupRestoreEngine(backend=backend)
@@ -58,18 +62,28 @@ def create(
 
 @backup_app.command("verify")
 def verify(
-    backup_path: str = typer.Argument(..., help="Path to the backup ZIP file to verify."),
+    backup_path: Optional[str] = typer.Argument(None, help="Path to the backup ZIP file to verify."),
+    archive: Optional[str] = typer.Option(None, "--archive", "-a", help="Path to the backup ZIP file to verify."),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Verify SHA-256 checksum and package integrity of a backup archive."""
+    target_archive = backup_path or archive
+    if not target_archive:
+        print_error("Missing backup archive path. Specify as positional argument or via '--archive'.")
+        sys.exit(1)
+
     try:
-        from storage.sqlite_backend import SQLiteBackend
-        from storage.backup_restore import BackupRestoreEngine
+        try:
+            from kubeguard_cli.storage.sqlite_backend import SQLiteBackend
+            from kubeguard_cli.storage.backup_restore import BackupRestoreEngine
+        except ImportError:
+            from storage.sqlite_backend import SQLiteBackend
+            from storage.backup_restore import BackupRestoreEngine
 
         backend = SQLiteBackend(db_path=":memory:")
         engine = BackupRestoreEngine(backend=backend)
 
-        is_valid, meta, message = engine.verify_backup(backup_path)
+        is_valid, meta, message = engine.verify_backup(target_archive)
 
         if as_json:
             out = {
@@ -100,24 +114,34 @@ def verify(
 
 @backup_app.command("restore")
 def restore(
-    backup_path: str = typer.Argument(..., help="Path to the backup ZIP file to restore."),
+    backup_path: Optional[str] = typer.Argument(None, help="Path to the backup ZIP file to restore."),
+    archive: Optional[str] = typer.Option(None, "--archive", "-a", help="Path to the backup ZIP file to restore."),
     db_path: str = typer.Option("kubeguard.db", "--db-path", help="Path to SQLite database file."),
     force: bool = typer.Option(False, "--force", help="Must be supplied to confirm explicit database restoration."),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
     """Restore database state and model artifacts from a verified backup package."""
+    target_archive = backup_path or archive
+    if not target_archive:
+        print_error("Missing backup archive path. Specify as positional argument or via '--archive'.")
+        sys.exit(1)
+
     if not force:
         print_error("Restore operation requires '--force' flag to explicitly confirm dataset overwrites.")
         sys.exit(1)
 
     try:
-        from storage.sqlite_backend import SQLiteBackend
-        from storage.backup_restore import BackupRestoreEngine
+        try:
+            from kubeguard_cli.storage.sqlite_backend import SQLiteBackend
+            from kubeguard_cli.storage.backup_restore import BackupRestoreEngine
+        except ImportError:
+            from storage.sqlite_backend import SQLiteBackend
+            from storage.backup_restore import BackupRestoreEngine
 
         backend = SQLiteBackend(db_path=db_path)
         engine = BackupRestoreEngine(backend=backend)
 
-        success, message = engine.restore_backup(backup_path, force=True)
+        success, message = engine.restore_backup(target_archive, force=True)
 
         if as_json:
             print_json({"success": success, "message": message, "target_db_path": db_path})

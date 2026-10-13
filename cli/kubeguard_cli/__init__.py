@@ -1,7 +1,7 @@
 """KubeGuard CLI package."""
 
-CLI_VERSION = "0.1.8"
-CHART_APP_VERSION = "0.1.6"
+CLI_VERSION = "0.2.0"
+CHART_APP_VERSION = "v1.1.0-phase35"
 
 DEFAULT_NAMESPACE = "kubeguard"
 DEFAULT_RELEASE = "kubeguard"

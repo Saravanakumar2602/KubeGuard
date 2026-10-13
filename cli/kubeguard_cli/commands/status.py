@@ -1,4 +1,4 @@
-﻿"""kubeguard status - display real cluster state for the KubeGuard installation."""
+"""kubeguard status - display real cluster state for the KubeGuard installation."""
 
 from __future__ import annotations
 
