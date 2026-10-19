@@ -3,7 +3,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass
-from typing import List, Dict, Tuple
+from typing import List, Dict, Tuple, Any
 
 # Resolve path to import from collector-service
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -155,9 +155,12 @@ class FeatureService:
         """Calculate linear regression slope using actual timestamps.
 
         Normalized so x starts at 0 to prevent numerical precision issues.
+        Samples are sorted chronologically by timestamp, and duplicate timestamps
+        are handled deterministically by averaging their values.
+
         Returns:
             Slope representing rate of change per second (e.g. bytes/sec or cpu/sec).
-            0.0 if there is only 1 sample.
+            0.0 if there is only 1 distinct timestamp or constant values.
             None if no samples.
         """
         if not samples:
@@ -165,12 +168,27 @@ class FeatureService:
         if len(samples) == 1:
             return 0.0
 
-        # x: elapsed seconds since the first sample
-        first_ts = samples[0].timestamp
-        x = [s.timestamp - first_ts for s in samples]
-        y = [s.value for s in samples]
+        # Sort samples by timestamp chronologically
+        sorted_samples = sorted(samples, key=lambda s: s.timestamp)
 
-        n = len(samples)
+        # Handle duplicate timestamps deterministically by averaging values
+        deduped: List[MetricSample] = []
+        for s in sorted_samples:
+            if deduped and deduped[-1].timestamp == s.timestamp:
+                prev = deduped[-1]
+                deduped[-1] = MetricSample(timestamp=prev.timestamp, value=(prev.value + s.value) / 2.0)
+            else:
+                deduped.append(s)
+
+        if len(deduped) <= 1:
+            return 0.0
+
+        # x: elapsed seconds since the first sample
+        first_ts = deduped[0].timestamp
+        x = [s.timestamp - first_ts for s in deduped]
+        y = [s.value for s in deduped]
+
+        n = len(deduped)
         sum_x = sum(x)
         sum_y = sum(y)
         sum_xx = sum(val * val for val in x)
@@ -188,34 +206,46 @@ class FeatureService:
         self,
         cpu_histories: List[PodMetricHistory],
         memory_histories: List[PodMetricHistory],
-        restart_counts: Dict[str, int]
+        restart_counts: Dict[Any, int]
     ) -> List[PodFeatures]:
         """Calculate features from CPU history, memory history, and restart counts.
 
-        Handles missing data, single samples, and misaligned metrics.
+        Uses composite identity (namespace, pod_name) to prevent cross-namespace
+        pod metric collisions. Handles missing data, single samples, out-of-order
+        metrics, and misaligned metrics.
         """
-        pods = set()
-        pod_namespaces: Dict[str, str] = {}
-        
-        cpu_map: Dict[str, List[MetricSample]] = {}
+        pod_keys: set[Tuple[str, str]] = set()
+
+        cpu_map: Dict[Tuple[str, str], List[MetricSample]] = {}
         for h in cpu_histories:
-            pods.add(h.pod)
-            cpu_map[h.pod] = h.samples
-            pod_namespaces[h.pod] = h.namespace
+            key = (h.namespace, h.pod)
+            pod_keys.add(key)
+            cpu_map[key] = sorted(h.samples, key=lambda s: s.timestamp) if h.samples else []
 
-        memory_map: Dict[str, List[MetricSample]] = {}
+        memory_map: Dict[Tuple[str, str], List[MetricSample]] = {}
         for h in memory_histories:
-            pods.add(h.pod)
-            memory_map[h.pod] = h.samples
-            pod_namespaces[h.pod] = h.namespace
+            key = (h.namespace, h.pod)
+            pod_keys.add(key)
+            memory_map[key] = sorted(h.samples, key=lambda s: s.timestamp) if h.samples else []
 
-        for pod in restart_counts:
-            pods.add(pod)
+        # Determine default namespace if needed for restart_counts with plain string keys
+        default_ns = "demo"
+        if pod_keys:
+            default_ns = next(iter(pod_keys))[0]
+
+        # Ingest restart_counts supporting both Dict[str, int] and Dict[Tuple[str, str], int]
+        for r_key in restart_counts:
+            if isinstance(r_key, tuple) and len(r_key) == 2:
+                pod_keys.add((str(r_key[0]), str(r_key[1])))
+            else:
+                matched_namespaces = [ns for ns, p in pod_keys if p == str(r_key)]
+                if not matched_namespaces:
+                    pod_keys.add((default_ns, str(r_key)))
 
         features_list = []
-        for pod in sorted(pods):
-            cpu_samples = cpu_map.get(pod, [])
-            mem_samples = memory_map.get(pod, [])
+        for ns, pod in sorted(pod_keys, key=lambda k: (k[0], k[1])):
+            cpu_samples = cpu_map.get((ns, pod), [])
+            mem_samples = memory_map.get((ns, pod), [])
 
             # CPU Feature stats
             if cpu_samples:
@@ -237,12 +267,12 @@ class FeatureService:
             else:
                 memory_current = memory_average = memory_max = memory_min = memory_trend = None
 
-            restarts = restart_counts.get(pod, 0)
-            namespace = pod_namespaces.get(pod, "demo")
+            # Look up restarts by tuple (ns, pod) first, then fallback to pod string
+            restarts = restart_counts.get((ns, pod), restart_counts.get(pod, 0))
 
             features = PodFeatures(
                 pod=pod,
-                namespace=namespace,
+                namespace=ns,
                 cpu_current=cpu_current,
                 cpu_average=cpu_average,
                 cpu_max=cpu_max,

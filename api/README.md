@@ -1,3 +1,0 @@
-# api
-
-Documentation coming soon.

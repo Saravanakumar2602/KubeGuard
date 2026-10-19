@@ -32,5 +32,5 @@ def test_version_json_flag():
 def test_help_shows_commands():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for cmd in ["install", "status", "pods", "alerts", "uninstall", "version"]:
+    for cmd in ["install", "status", "pods", "alerts", "uninstall", "version", "backup"]:
         assert cmd in result.output

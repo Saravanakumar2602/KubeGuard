@@ -41,6 +41,8 @@ class RuleEngine:
     def __init__(
         self,
         cpu_trend_threshold: float = 0.0001,       # CPU cores per second
+        cpu_high_threshold: float = 0.8,           # Sustained CPU cores threshold (800m cores)
+        cpu_critical_threshold: float = 1.5,       # Critical CPU cores threshold (1500m cores)
         memory_trend_threshold: float = 1000.0,    # Bytes per second
         restart_warning_threshold: int = 1,
         restart_critical_threshold: int = 4,
@@ -58,6 +60,8 @@ class RuleEngine:
     ) -> None:
         """Initialize RuleEngine with thresholds, weights, and boundaries."""
         self.cpu_trend_threshold = cpu_trend_threshold
+        self.cpu_high_threshold = cpu_high_threshold
+        self.cpu_critical_threshold = cpu_critical_threshold
         self.memory_trend_threshold = memory_trend_threshold
         self.restart_warning_threshold = restart_warning_threshold
         self.restart_critical_threshold = restart_critical_threshold
@@ -117,27 +121,78 @@ class RuleEngine:
                 )
                 score += self.historical_memory_trend_weight
 
-        # 3. CPU Trend Rule
+        # 3. CPU Rules (Trend, Sustained High Usage, Critical Usage, and Recovery)
+        cpu_score = 0
+        has_cpu_trend = False
+
         if features.cpu_trend is not None:
             if features.cpu_trend > self.cpu_trend_threshold:
                 reasons.append(
                     f"CPU usage is increasing significantly over time (trend: {features.cpu_trend:.6f} cores/sec)."
                 )
-                score += self.cpu_trend_weight
+                cpu_score += self.cpu_trend_weight
+                has_cpu_trend = True
+            elif features.cpu_trend < -self.cpu_trend_threshold:
+                reasons.append(
+                    f"CPU usage is recovering toward baseline (trend: {features.cpu_trend:.6f} cores/sec)."
+                )
 
-        # 4. Restart Rule
-        if features.restart_count is not None:
+        curr_cpu = features.cpu_current if features.cpu_current is not None else 0.0
+        avg_cpu = features.cpu_average if features.cpu_average is not None else curr_cpu
+
+        if curr_cpu >= self.cpu_critical_threshold or avg_cpu >= self.cpu_critical_threshold:
+            reasons.append(
+                f"Critical CPU usage detected (current: {curr_cpu:.2f} cores, average: {avg_cpu:.2f} cores)."
+            )
+            if not has_cpu_trend:
+                cpu_score += self.cpu_trend_weight
+            else:
+                cpu_score = max(cpu_score, 20) + 5
+        elif curr_cpu >= self.cpu_high_threshold or avg_cpu >= self.cpu_high_threshold:
+            reasons.append(
+                f"Sustained high CPU usage detected (current: {curr_cpu:.2f} cores, average: {avg_cpu:.2f} cores)."
+            )
+            if not has_cpu_trend:
+                cpu_score += int(self.cpu_trend_weight * 0.75)
+            else:
+                cpu_score = max(cpu_score, 20)
+
+        score += min(cpu_score, 30)
+
+        # 4. Restart Rule (Multi-tier severity)
+        if features.restart_count is not None and features.restart_count > 0:
             if features.restart_count >= self.restart_critical_threshold:
-                reasons.append(f"Pod has restarted multiple times (restarts: {features.restart_count}).")
+                if features.restart_count >= 10:
+                    reasons.append(f"High restart count detected (restarts: {features.restart_count}).")
+                else:
+                    reasons.append(f"Pod has restarted multiple times (restarts: {features.restart_count}).")
                 score += self.restart_weight
-                # Additional scaling for severe restart storms (> 20 restarts)
+                # Additional scaling for restart storms
                 if features.restart_count >= 20:
                     extra_restart_penalty = min(int((features.restart_count - 20) / 2), 15)
                     score += extra_restart_penalty
+                elif features.restart_count >= 10:
+                    extra_restart_penalty = int((features.restart_count - 10) / 2)
+                    score += extra_restart_penalty
             elif features.restart_count >= self.restart_warning_threshold:
                 reasons.append(f"Pod has restarted (restarts: {features.restart_count}).")
-                # Warning restart gets partial restart penalty (e.g. 5 points)
-                score += int(self.restart_weight * 0.33)
+                # Warning restart gets partial restart penalty (5 points)
+                score += max(int(self.restart_weight * 0.33), 5)
+
+        # 5. Insufficient Data Detection
+        has_metrics = any(
+            v is not None
+            for v in [
+                features.cpu_current,
+                features.cpu_average,
+                features.cpu_trend,
+                features.memory_current,
+                features.memory_average,
+                features.memory_trend,
+            ]
+        )
+        if not has_metrics and (features.restart_count is None or features.restart_count == 0):
+            reasons.append("Insufficient metric data to verify pod health.")
 
         # Ensure score is bounded between 0 and 100
         score = min(max(score, 0), 100)
@@ -166,6 +221,9 @@ class RuleEngine:
         """Translate triggered reasons into a human-readable recommendation."""
         if not reasons:
             return "All monitored signals are currently within normal ranges."
+
+        if any("Insufficient metric data" in r for r in reasons):
+            return "Verify Prometheus metric collection and container scrape targets for this workload."
 
         has_cpu = any("CPU" in r for r in reasons)
         has_memory = any("Memory" in r or "memory" in r for r in reasons)
@@ -204,7 +262,7 @@ class RuleEngine:
             if has_restarts:
                 rec_parts.append("Monitor container restarts and review application events.")
             if has_memory:
-                rec_parts.append("Monitor memory trends and verify workload allocation.")
+                rec_parts.append("Monitor memory growth and verify workload allocation.")
             if has_cpu:
                 rec_parts.append("Monitor CPU usage trends and verify workload stability.")
 
