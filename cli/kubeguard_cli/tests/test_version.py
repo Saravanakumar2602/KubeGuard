@@ -20,6 +20,14 @@ def test_version_output_contains_app_version():
     assert CHART_APP_VERSION in result.output
 
 
+def test_version_no_duplicate_v_prefix():
+    result = runner.invoke(app, ["version"])
+    assert result.exit_code == 0
+    assert "vv" not in result.output
+    assert f"v{CLI_VERSION}" in result.output
+    assert CHART_APP_VERSION in result.output
+
+
 def test_version_json_flag():
     result = runner.invoke(app, ["version", "--json"])
     assert result.exit_code == 0
