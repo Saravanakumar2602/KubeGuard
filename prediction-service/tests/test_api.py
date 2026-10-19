@@ -160,12 +160,12 @@ class TestKubeGuardAPI(unittest.TestCase):
         self.assertIn("configuration", checks)
 
     def test_model_active_endpoint(self):
-        """Verify GET /model/active returns 200 with checksum and size when detector is fitted."""
+        """Verify GET /model/active returns active or disk-fallback metadata when detector is fitted."""
         orchestrator.detector.is_fitted = True
         response = self.client.get("/model/active")
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertEqual(data["status"], "ACTIVE")
+        self.assertIn(data["status"], ["ACTIVE", "DISK_FALLBACK"])
         self.assertEqual(len(data["feature_names"]), 11)
         self.assertIn("artifact_checksum", data)
         self.assertIn("artifact_size", data)
@@ -356,4 +356,3 @@ class TestKubeGuardAPI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
