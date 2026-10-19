@@ -1,0 +1,95 @@
+# ==============================================================================
+# KubeGuard Root .dockerignore
+# Optimizes Docker build context for: docker build -f prediction-service/Dockerfile .
+# ==============================================================================
+
+# Version control & CI metadata
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# Python bytecode and compilation caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+**/*/__pycache__/
+**/*.py[cod]
+
+# Testing, test caches, and coverage reports
+.pytest_cache/
+**/.pytest_cache/
+/tests/
+**/tests/
+/benchmarks/
+.coverage
+.coverage.*
+htmlcov/
+.hypothesis/
+.cache/
+
+# Virtual environments and local env configurations
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+*.env
+
+# Secrets, private certificates, and authentication tokens
+*.pem
+*.key
+*.token
+*.crt
+*.pfx
+
+# Packaging artifacts and build outputs
+dist/
+**/dist/
+build/
+**/build/
+*.egg-info/
+**/*.egg-info/
+.eggs/
+
+# SQLite databases, WAL files, and runtime persistent data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+/data/
+
+# Machine learning model binaries and store directories
+*.joblib
+*.pkl
+prediction-service/models/
+
+# Root documentation, markdown files, and dashboards
+/docs/
+/README.md
+/walkthrough.md
+/SECURITY.md
+/dashboards/
+/grafana/
+
+# Kubernetes manifests, Helm charts, and development scripts
+/helm/
+/kubernetes/
+/scripts/
+/security/
+/Makefile
+/pytest.ini
+/pyproject.toml
+
+# Windows shell wrappers and IDE configurations
+/powershell.bat
+/powershell.cmd
+.vscode/
+.idea/
+*.swp
+*.swo
+Thumbs.db
+.DS_Store
