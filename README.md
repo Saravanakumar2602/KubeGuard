@@ -81,23 +81,44 @@ kubeguard version
 
 ---
 
-## 3. Install KubeGuard using Helm (OCI Registry)
+## 3. Install KubeGuard
 
-KubeGuard is distributed as a published Helm OCI chart and container image hosted on GitHub Container Registry (GHCR):
+KubeGuard is distributed as a public CLI package on PyPI, an OCI Helm chart on GHCR, and a hardened container image on GHCR:
 
-- **Docker Image**: `ghcr.io/saravanakumar2602/kubeguard-prediction-service:0.1.6`
-- **Helm OCI Chart**: `oci://ghcr.io/saravanakumar2602/charts/kubeguard`
+- **PyPI CLI Package**: `kubeguard-cli` (installed via `pip install kubeguard-cli`)
+- **Container Image**: `ghcr.io/saravanakumar2602/kubeguard-prediction-service:v1.1.0-phase35`
+- **Helm OCI Chart**: `oci://ghcr.io/saravanakumar2602/charts/kubeguard` (version: `0.1.7`)
 
-To install KubeGuard in your cluster:
+### Option A: Install using the KubeGuard CLI (Recommended)
+
+Run the pre-flight verified installer from any terminal (no source checkout required):
 
 ```bash
-# 1. Create namespace
-kubectl create namespace kubeguard
+kubeguard install
+```
 
-# 2. Install KubeGuard via Helm OCI
+To customize monitoring intervals or namespaces:
+```bash
+kubeguard install --interval 30 --namespaces "demo,production"
+```
+
+To perform a dry-run validation without modifying cluster resources:
+```bash
+kubeguard install --dry-run
+```
+
+To install from a local checkout during development:
+```bash
+kubeguard install --chart-path ./helm/kubeguard
+```
+
+### Option B: Install directly via Helm
+
+```bash
 helm install kubeguard oci://ghcr.io/saravanakumar2602/charts/kubeguard \
   --namespace kubeguard \
-  --version 0.1.6 \
+  --create-namespace \
+  --version 0.1.7 \
   --set monitoring.namespaces="demo,kubeguard-test"
 ```
 
@@ -426,3 +447,15 @@ The release workflow will automatically:
 - Package and push Helm OCI chart `oci://ghcr.io/saravanakumar2602/charts/kubeguard:0.1.6` to GHCR
 - Build and publish CLI package `kubeguard-cli` to PyPI
 - Create a GitHub Release with release notes.
+
+---
+
+## 👤 Author & Attribution
+
+**Author:** Saravanakumar G
+
+---
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE) — Copyright (c) 2026 Saravanakumar G.

@@ -90,12 +90,46 @@ def get_helm_values(
         return {}
 
 
+def helm_show_chart(
+    chart_ref: str,
+    version: Optional[str] = None,
+    context: Optional[str] = None,
+) -> subprocess.CompletedProcess:
+    """Inspect chart metadata using helm show chart."""
+    args = ["show", "chart", chart_ref]
+    if version:
+        args += ["--version", version]
+    return _run(args, context=context, check=False)
+
+
+def helm_template(
+    release: str,
+    chart_path: str,
+    namespace: str,
+    set_values: Optional[Dict[str, str]] = None,
+    version: Optional[str] = None,
+    context: Optional[str] = None,
+) -> subprocess.CompletedProcess:
+    """Render/validate chart templates prior to installation."""
+    args = [
+        "template", release, chart_path,
+        "--namespace", namespace,
+    ]
+    if version:
+        args += ["--version", version]
+    if set_values:
+        for key, value in set_values.items():
+            args += ["--set", f"{key}={value}"]
+    return _run(args, context=context, check=False)
+
+
 def helm_install(
     release: str,
     chart_path: str,
     namespace: str,
     create_namespace: bool = True,
     set_values: Optional[Dict[str, str]] = None,
+    version: Optional[str] = None,
     context: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
     """Run helm install with the given options."""
@@ -105,6 +139,8 @@ def helm_install(
     ]
     if create_namespace:
         args.append("--create-namespace")
+    if version:
+        args += ["--version", version]
     if set_values:
         for key, value in set_values.items():
             args += ["--set", f"{key}={value}"]

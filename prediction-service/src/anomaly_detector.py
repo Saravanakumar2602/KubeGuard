@@ -69,6 +69,7 @@ class IsolationForestDetector:
         Raises:
             ValueError: If any required feature is None (incomplete observation).
         """
+        restart_val = float(f.restart_count) if f.restart_count is not None else None
         features = [
             f.cpu_current,
             f.cpu_average,
@@ -80,7 +81,7 @@ class IsolationForestDetector:
             f.memory_max,
             f.memory_min,
             f.memory_trend,
-            float(f.restart_count)
+            restart_val,
         ]
 
         # Validation: Reject observations with missing features

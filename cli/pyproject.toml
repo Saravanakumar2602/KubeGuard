@@ -9,6 +9,9 @@ description = "KubeGuard AI — command-line interface for installation, inspect
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
+authors = [
+    { name = "Saravanakumar G" }
+]
 dependencies = [
     "typer>=0.12",
     "rich>=13",

@@ -130,8 +130,14 @@ kubeguard status
 # Output status in machine-readable JSON format
 kubeguard status --json
 
-# Install KubeGuard via Helm into the connected cluster
+# Install KubeGuard using the public OCI Helm chart (no source clone required)
 kubeguard install --namespaces "default,production" --interval 30
+
+# Install using a local chart checkout during development
+kubeguard install --chart-path ./helm/kubeguard
+
+# Dry-run validation of pre-flight checks and chart rendering without deployment
+kubeguard install --dry-run
 ```
 
 ### 2. Diagnostics & Service Health
@@ -244,6 +250,12 @@ kubeguard uninstall --yes
 
 ---
 
+## Author & Attribution
+
+**Author:** Saravanakumar G
+
+---
+
 ## License
 
-This project is licensed under the [MIT License](LICENSE) — Copyright (c) KubeGuard AI Team.
+This project is licensed under the [MIT License](LICENSE) — Copyright (c) 2026 Saravanakumar G.

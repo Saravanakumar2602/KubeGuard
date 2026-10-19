@@ -219,3 +219,59 @@ def test_backup_external_sync_failure_preserves_local_archive(tmp_path, seeded_d
 
     verify_res = runner.invoke(app, ["backup", "verify", archive_path])
     assert verify_res.exit_code == 0
+
+
+def test_backup_subsecond_no_overwrite_and_retention(tmp_path, seeded_db, monkeypatch):
+    """Test that multiple backups created within the same second do not collide or overwrite,
+    and that retention policy correctly prunes the oldest."""
+    backup_dir = tmp_path / "backups_subsecond"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+
+    # Freeze time to the exact same second for all calls
+    frozen_second = 1710000000.0
+    monkeypatch.setattr(time, "time", lambda: frozen_second)
+
+    created_ids = []
+    for i in range(3):
+        res = runner.invoke(app, [
+            "backup", "create",
+            "--output-dir", str(backup_dir),
+            "--db-path", seeded_db,
+            "--json",
+        ])
+        assert res.exit_code == 0
+        data = json.loads(res.stdout)
+        created_ids.append(data["backup_id"])
+
+    # All 3 backup IDs must be distinct despite the same timestamp
+    assert len(set(created_ids)) == 3
+    assert created_ids[0] == "kubeguard-backup-1710000000"
+    assert created_ids[1] == "kubeguard-backup-1710000000-1"
+    assert created_ids[2] == "kubeguard-backup-1710000000-2"
+
+    # All 3 files must exist on disk and verify successfully
+    archives = list(backup_dir.glob("*.zip"))
+    assert len(archives) == 3
+    for arch in archives:
+        v_res = runner.invoke(app, ["backup", "verify", str(arch)])
+        assert v_res.exit_code == 0
+
+    # Now create a 4th backup with retention count 2
+    res_ret = runner.invoke(app, [
+        "backup", "create",
+        "--output-dir", str(backup_dir),
+        "--db-path", seeded_db,
+        "--retention-count", "2",
+        "--json",
+    ])
+    assert res_ret.exit_code == 0
+    ret_data = json.loads(res_ret.stdout)
+    assert ret_data["backup_id"] == "kubeguard-backup-1710000000-3"
+
+    # Retention must have pruned the oldest, keeping exactly 2
+    remaining_archives = sorted([p.name for p in backup_dir.glob("*.zip")])
+    assert len(remaining_archives) == 2
+    # The two most recent archives must be preserved
+    assert "kubeguard-backup-1710000000-2.zip" in remaining_archives
+    assert "kubeguard-backup-1710000000-3.zip" in remaining_archives
+

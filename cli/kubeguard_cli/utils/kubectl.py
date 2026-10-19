@@ -57,6 +57,14 @@ def cluster_reachable(context: Optional[str] = None) -> bool:
     return result.returncode == 0
 
 
+def get_current_context() -> Optional[str]:
+    """Return the current active Kubernetes context, or None."""
+    result = _run(["config", "current-context"], check=False)
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
 def get_deployment(
     name: str,
     namespace: str,

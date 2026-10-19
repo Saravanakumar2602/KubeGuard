@@ -9,7 +9,7 @@ from typing import List, Dict, Any, Optional
 
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Path, Response, Query
+from fastapi import FastAPI, HTTPException, Path, Response, Query, Header
 from pydantic import BaseModel, Field
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
@@ -556,11 +556,12 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 def verify_api_token(
     credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+    x_api_token: str | None = Header(None, alias="X-API-Token"),
 ) -> None:
     """Verify Bearer or X-API-Token against config using constant-time comparison if auth is enabled."""
     if not config.api_auth_enabled:
         return
-    token = credentials.credentials if credentials else None
+    token = credentials.credentials if credentials else x_api_token
     if not token or not secrets.compare_digest(token, config.api_token):
         raise HTTPException(
             status_code=401,
@@ -993,11 +994,12 @@ def metrics():
 # -------------------------------------------------------------
 def verify_fleet_auth(
     credentials: HTTPAuthorizationCredentials | None = Security(bearer_scheme),
+    x_api_token: str | None = Header(None, alias="X-API-Token"),
 ) -> None:
     """Verify fleet token for protected /fleet endpoints."""
     if not config.api_auth_enabled and not config.fleet_auth_token:
         return
-    token = credentials.credentials if credentials else None
+    token = credentials.credentials if credentials else x_api_token
     if not orchestrator.fleet_authorizer.verify_token(token):
         raise HTTPException(
             status_code=401,

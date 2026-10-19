@@ -170,16 +170,188 @@ class TestKubeGuardAPI(unittest.TestCase):
         self.assertIn("artifact_checksum", data)
         self.assertIn("artifact_size", data)
 
-    def test_model_active_unfitted_returns_404(self):
-        """Verify GET /model/active returns 404 when detector is unfitted and no registry model exists."""
-        orig_fitted = orchestrator.detector.is_fitted
-        orchestrator.detector.is_fitted = False
+    def test_auth_enabled_x_api_token_header_allows_access(self):
+        """Verify protected endpoint returns 200 when valid X-API-Token header is provided."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        original_token = config.api_token
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
         try:
-            response = self.client.get("/model/active")
-            # If no active model in DB, returns 404
-            self.assertIn(response.status_code, [200, 404])
+            resp = self.client.get("/model", headers={"X-API-Token": "secret-token-123"})
+            self.assertEqual(resp.status_code, 200)
+        finally:
+            config.api_auth_enabled = original_auth
+            config.api_token = original_token
+
+    def test_auth_enabled_invalid_x_api_token_returns_401(self):
+        """Verify protected endpoint returns 401 when invalid X-API-Token header is provided."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        original_token = config.api_token
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
+        try:
+            resp = self.client.get("/model", headers={"X-API-Token": "wrong-token"})
+            self.assertEqual(resp.status_code, 401)
+            self.assertIn("invalid or missing", resp.json()["detail"].lower())
+        finally:
+            config.api_auth_enabled = original_auth
+            config.api_token = original_token
+
+    def test_ready_unhealthy_backend_returns_503(self):
+        """Verify GET /ready returns 503 when storage backend is unhealthy."""
+        orig_health = orchestrator.backend.is_healthy
+        orchestrator.backend.is_healthy = lambda: False
+        try:
+            resp = self.client.get("/ready")
+            self.assertEqual(resp.status_code, 503)
+            data = resp.json()
+            self.assertEqual(data["status"], "not_ready")
+            self.assertEqual(data["database"], "unreachable")
+        finally:
+            orchestrator.backend.is_healthy = orig_health
+
+    def test_diagnostics_unhealthy_backend_returns_503(self):
+        """Verify GET /diagnostics returns 503 and UNHEALTHY overall when database is down."""
+        orig_health = orchestrator.backend.is_healthy
+        orchestrator.backend.is_healthy = lambda: False
+        try:
+            resp = self.client.get("/diagnostics")
+            self.assertEqual(resp.status_code, 503)
+            data = resp.json()
+            self.assertEqual(data["overall"], "UNHEALTHY")
+            self.assertEqual(data["checks"]["database"], "UNHEALTHY")
+        finally:
+            orchestrator.backend.is_healthy = orig_health
+
+    def test_predict_successful_contract(self):
+        """Verify GET /predict/{namespace}/{pod} returns 200 and matches RiskPredictionResponse schema."""
+        from rule_engine import RiskResult
+        orig_predict = orchestrator.predict
+        orchestrator.predict = lambda namespace, pod: RiskResult(
+            pod=pod,
+            namespace=namespace,
+            risk_level="LOW",
+            risk_score=15,
+            reasons=["All metrics within expected operational baseline"],
+            recommendation="Continue normal operation. No remediation required."
+        )
+        try:
+            resp = self.client.get("/predict/demo/test-pod-01")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["pod"], "test-pod-01")
+            self.assertEqual(data["namespace"], "demo")
+            self.assertEqual(data["risk_level"], "LOW")
+            self.assertEqual(data["risk_score"], 15)
+            self.assertIsInstance(data["reasons"], list)
+            self.assertIn("Continue normal operation", data["recommendation"])
+        finally:
+            orchestrator.predict = orig_predict
+
+    def test_predict_pod_not_found_returns_404_detail(self):
+        """Verify GET /predict/{namespace}/{pod} returns 404 when PodNotFoundError is raised."""
+        orig_predict = orchestrator.predict
+        orchestrator.predict = lambda namespace, pod: (_ for _ in ()).throw(
+            PodNotFoundError(f"Pod '{pod}' not found in namespace '{namespace}'")
+        )
+        try:
+            resp = self.client.get("/predict/demo/nonexistent-pod")
+            self.assertEqual(resp.status_code, 404)
+            self.assertIn("not found", resp.json()["detail"].lower())
+        finally:
+            orchestrator.predict = orig_predict
+
+    def test_predict_prometheus_unreachable_returns_503_detail(self):
+        """Verify GET /predict/{namespace}/{pod} returns 503 when PrometheusConnectionError is raised."""
+        orig_predict = orchestrator.predict
+        orchestrator.predict = lambda namespace, pod: (_ for _ in ()).throw(
+            PrometheusConnectionError("Prometheus is unreachable")
+        )
+        try:
+            resp = self.client.get("/predict/demo/some-pod")
+            self.assertEqual(resp.status_code, 503)
+            self.assertIn("unreachable", resp.json()["detail"].lower())
+        finally:
+            orchestrator.predict = orig_predict
+
+    def test_predict_unexpected_internal_error_returns_500(self):
+        """Verify GET /predict/{namespace}/{pod} returns 500 when unhandled exception occurs."""
+        orig_predict = orchestrator.predict
+        orchestrator.predict = lambda namespace, pod: (_ for _ in ()).throw(
+            RuntimeError("Unexpected fatal calculation bug")
+        )
+        try:
+            resp = self.client.get("/predict/demo/failing-pod")
+            self.assertEqual(resp.status_code, 500)
+            self.assertIn("unexpected internal prediction error", resp.json()["detail"].lower())
+        finally:
+            orchestrator.predict = orig_predict
+
+    def test_model_active_unfitted_exact_detail_404(self):
+        """Verify GET /model/active explicitly distinguishes missing model (404) from routing error."""
+        orig_fitted = orchestrator.detector.is_fitted
+        orig_get_active = orchestrator.model_store.registry.get_active_model
+        orchestrator.detector.is_fitted = False
+        orchestrator.model_store.registry.get_active_model = lambda: None
+        try:
+            resp = self.client.get("/model/active")
+            self.assertEqual(resp.status_code, 404)
+            self.assertEqual(resp.json()["detail"], "No active model version currently registered.")
         finally:
             orchestrator.detector.is_fitted = orig_fitted
+            orchestrator.model_store.registry.get_active_model = orig_get_active
+
+    def test_public_diagnostics_and_ready_bypass_auth(self):
+        """Verify /diagnostics and /ready bypass auth when api_auth_enabled=True."""
+        from api import config
+        original_auth = config.api_auth_enabled
+        config.api_auth_enabled = True
+        config.api_token = "secret-token-123"
+        try:
+            diag_resp = self.client.get("/diagnostics")
+            self.assertIn(diag_resp.status_code, [200, 503])
+            ready_resp = self.client.get("/ready")
+            self.assertIn(ready_resp.status_code, [200, 503])
+        finally:
+            config.api_auth_enabled = original_auth
+
+    def test_incidents_list_endpoint_contract(self):
+        """Verify GET /incidents returns 200 list."""
+        resp = self.client.get("/incidents")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsInstance(resp.json(), list)
+
+    def test_healing_status_endpoint_contract(self):
+        """Verify GET /healing/status returns 200 and expected config keys."""
+        resp = self.client.get("/healing/status")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("enabled", data)
+        self.assertIn("mode", data)
+        self.assertIn("cooldown_seconds", data)
+        self.assertIn("allowed_actions", data)
+
+    def test_model_history_endpoint_contract(self):
+        """Verify GET /model/history returns 200 list."""
+        resp = self.client.get("/model/history")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsInstance(resp.json(), list)
+
+    def test_model_runs_endpoint_contract(self):
+        """Verify GET /model/runs returns 200 list."""
+        resp = self.client.get("/model/runs")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsInstance(resp.json(), list)
+
+    def test_fleet_health_endpoint_contract(self):
+        """Verify GET /fleet/health returns 200 and fleet health overview."""
+        resp = self.client.get("/fleet/health")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("total_clusters", data)
+        self.assertIn("online_clusters", data)
 
 
 if __name__ == "__main__":

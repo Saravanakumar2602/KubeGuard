@@ -119,8 +119,20 @@ class BackupRestoreEngine:
             raise RuntimeError(f"Cannot create backup: source database integrity check failed ({int_msg}).")
 
         now = time.time()
+        last_t = getattr(self, "_last_created_at", 0.0)
+        if now <= last_t:
+            now = last_t + 0.001
+        self._last_created_at = now
+
         iso_time = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
-        b_id = backup_id or f"kubeguard-backup-{int(now)}"
+        base_id = backup_id or f"kubeguard-backup-{int(now)}"
+        b_id = base_id
+        if backup_id is None:
+            counter = 1
+            while os.path.exists(os.path.join(output_dir, f"{b_id}.zip")) or os.path.exists(os.path.join(output_dir, f"{b_id}.tmp")):
+                b_id = f"{base_id}-{counter}"
+                counter += 1
+
         zip_filename = f"{b_id}.zip"
         zip_path = os.path.join(output_dir, zip_filename)
         tmp_zip_path = os.path.join(output_dir, f"{b_id}.tmp")
@@ -309,8 +321,8 @@ class BackupRestoreEngine:
             except Exception:
                 pass
 
-        # Sort valid backups ascending by created_at timestamp
-        valid_backups.sort(key=lambda x: x[1])
+        # Sort valid backups ascending by created_at timestamp, using mtime and path as tiebreakers
+        valid_backups.sort(key=lambda x: (x[1], os.path.getmtime(x[0]), x[0]))
 
         pruned_count = 0
         if len(valid_backups) > max_keep:
