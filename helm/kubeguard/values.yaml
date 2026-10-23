@@ -83,11 +83,11 @@ prometheus:
   url: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"
 
 serviceMonitor:
-  enabled: true
+  enabled: false
   interval: 15s
 
 prometheusRule:
-  enabled: true
+  enabled: false
 
 grafanaDashboard:
   enabled: true
