@@ -480,11 +480,32 @@ class MigrationManager:
             "CREATE INDEX IF NOT EXISTS idx_fga_ts ON fleet_governance_audit (timestamp);"
         ]
 
+        v6_statements = [
+            f"""
+            CREATE TABLE IF NOT EXISTS ops_digests (
+                id {pk_auto},
+                digest_id VARCHAR(255) UNIQUE NOT NULL,
+                created_at {real_type} NOT NULL,
+                window_hours {real_type} NOT NULL,
+                state_fingerprint VARCHAR(128) NOT NULL,
+                summary_text TEXT NOT NULL,
+                model_used VARCHAR(100) NOT NULL,
+                source VARCHAR(50) NOT NULL,
+                prompt_tokens INTEGER DEFAULT 0,
+                output_tokens INTEGER DEFAULT 0,
+                payload_json TEXT
+            );
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_ops_digests_created ON ops_digests (created_at);",
+            "CREATE INDEX IF NOT EXISTS idx_ops_digests_fp ON ops_digests (state_fingerprint);",
+        ]
+
         return [
             (1, "Initial KubeGuard HA Schema V1", v1_statements),
             (2, "Centralized Model Registry & Artifact Store V2", v2_statements),
             (3, "Production ML Governance, Training Runs & Evaluation V3", v3_statements),
             (4, "Multi-Cluster Fleet Observability Schema V4", v4_statements),
             (5, "Global ML Distribution & Policy Governance Schema V5", v5_statements),
+            (6, "Shift Ops Digest & AI Summary Persistence V6", v6_statements),
         ]
 

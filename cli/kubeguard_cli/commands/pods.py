@@ -103,6 +103,7 @@ def pods(
         sys.exit(1)
 
     # Port-forward to /metrics
+    raw = ""
     try:
         import requests as _req
         with PortForwardContext(

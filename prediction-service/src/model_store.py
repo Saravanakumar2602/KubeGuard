@@ -88,6 +88,19 @@ class ModelStore:
             return self.artifact_store.exists(active.model_version)
         return os.path.exists(self.model_path)
 
+    def verify_integrity(self) -> bool:
+        """Verify SHA-256 checksum integrity of the active model artifact."""
+        active = self.registry.get_active_model()
+        if active:
+            return self.registry.verify_artifact_integrity(active.model_version)
+        if os.path.exists(self.model_path):
+            try:
+                payload = joblib.load(self.model_path)
+                return isinstance(payload, dict) and "model" in payload and "metadata" in payload
+            except Exception:
+                return False
+        return False
+
     def save_model(
         self,
         model: IsolationForest,

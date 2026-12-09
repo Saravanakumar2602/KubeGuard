@@ -19,6 +19,7 @@ from kubeguard_cli.commands import (
     model as model_cmd,
     backup as backup_cmd,
     fleet as fleet_cmd,
+    digest as digest_cmd,
 )
 
 
@@ -99,6 +100,8 @@ app.add_typer(healing_cmd.healing_app, name="healing")
 app.add_typer(model_cmd.model_app, name="model")
 app.add_typer(backup_cmd.backup_app, name="backup")
 app.add_typer(fleet_cmd.fleet_app, name="fleet")
+app.command("digest")(digest_cmd.digest)
+app.command("summary", help="Alias for `kubeguard digest` — view or generate AI Shift / Ops Digests.")(digest_cmd.digest)
 
 
 

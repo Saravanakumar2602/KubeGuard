@@ -81,6 +81,22 @@ def install(
         "--dry-run",
         help="Simulate installation without deploying.",
     ),
+    enable_digest: bool = typer.Option(
+        False,
+        "--enable-digest",
+        help="Enable scheduled Shift / Ops Digest summaries.",
+    ),
+    gemini_api_key: Optional[str] = typer.Option(
+        None,
+        "--gemini-api-key",
+        envvar="GEMINI_API_KEY",
+        help="Gemini API key (stored securely in Kubernetes Secret 'kubeguard-gemini').",
+    ),
+    digest_interval_hours: Optional[float] = typer.Option(
+        None,
+        "--digest-interval-hours",
+        help="Shift / Ops Digest interval in hours (default: 6).",
+    ),
 ) -> None:
     """Install KubeGuard into a Kubernetes cluster using Helm.
 
@@ -214,6 +230,12 @@ def install(
         set_values["image.repository"] = image_repository
     if image_tag is not None:
         set_values["image.tag"] = image_tag
+    if enable_digest or gemini_api_key:
+        set_values["digest.enabled"] = "true"
+    if digest_interval_hours is not None:
+        set_values["digest.intervalHours"] = str(digest_interval_hours)
+    if gemini_api_key:
+        set_values["digest.existingSecret"] = "kubeguard-gemini"
 
     # Render/validate template before execution where templates exist or for OCI
     has_templates = is_oci or os.path.isdir(os.path.join(resolved_chart, "templates"))
@@ -237,6 +259,22 @@ def install(
     if dry_run:
         print_success("Dry-run: Pre-flight checks and chart template rendering completed successfully. No changes applied.")
         return
+
+    # Create Gemini Secret if API key was provided
+    if gemini_api_key:
+        print_info("Creating Kubernetes Secret 'kubeguard-gemini' for Gemini API key...")
+        sec_res = kubectl.create_or_update_secret(
+            name="kubeguard-gemini",
+            namespace=namespace,
+            literals={"gemini-api-key": gemini_api_key},
+            context=context,
+        )
+        if sec_res.returncode != 0:
+            print_error(
+                f"Failed to create Secret 'kubeguard-gemini': {sec_res.stderr.strip()}",
+                hint=f"Check RBAC permissions in namespace '{namespace}'.",
+            )
+        print_success("Secret 'kubeguard-gemini' configured")
 
     # ------------------------------------------------------------------
     # 4. Install

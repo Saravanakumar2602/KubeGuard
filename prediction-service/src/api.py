@@ -161,6 +161,8 @@ class PredictionOrchestrator:
             model_manager=self.model_rollout_manager,
             policy_manager=self.policy_governance_manager,
         )
+        from digest import DigestService
+        self.digest_service = DigestService(self)
 
         # Training threshold & retraining configs
 
@@ -625,7 +627,7 @@ def diagnostics(response: Response):
 
     # 3. Prometheus
     try:
-        res = orchestrator.client.query_instant("up")
+        res = orchestrator.client.query("up")
         prom_status = "HEALTHY" if res is not None else "DEGRADED"
     except Exception:
         prom_status = "UNREACHABLE"
@@ -1356,5 +1358,37 @@ def get_fleet_audit_logs(entity_type: str | None = None, entity_id: str | None =
         entity_id=entity_id,
         limit=min(max(limit, 1), 200),
     )
+
+
+# -------------------------------------------------------------
+# Shift / Ops Digest Endpoints (AI Summarization)
+# -------------------------------------------------------------
+@app.get("/digest/latest", summary="Get latest Shift / Ops Digest summary")
+def get_latest_digest():
+    """Return the latest persisted Shift / Ops Digest without incurring an LLM call."""
+    latest = orchestrator.digest_service.get_latest_digest()
+    if not latest:
+        return {"status": "empty", "digest": None}
+    return {"status": "ok", "digest": latest}
+
+
+@app.get("/digest/history", summary="List recent Shift / Ops Digest summaries")
+def list_digest_history(limit: int = 10):
+    """List recent Shift / Ops Digest summaries."""
+    return {
+        "status": "ok",
+        "digests": orchestrator.digest_service.list_digests(limit=min(max(limit, 1), 50)),
+    }
+
+
+@app.post("/digest/generate", summary="Generate a Shift / Ops Digest summary", dependencies=[Depends(verify_api_token)])
+def generate_digest(hours: float | None = None, force: bool = False):
+    """Generate a Shift / Ops Digest summary (respects fingerprint deduplication unless force=true)."""
+    digest = orchestrator.digest_service.generate_digest(
+        window_hours=hours,
+        force=force,
+        notify_webhook=False,
+    )
+    return {"status": "ok", "digest": digest}
 
 

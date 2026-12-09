@@ -98,6 +98,15 @@ class KubeGuardConfig:
     fleet_model_distribution_enabled: bool = False
     fleet_policy_governance_enabled: bool = False
     fleet_rollout_auto_promotion: bool = False
+    digest_enabled: bool = False
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+    digest_interval_hours: float = 6.0
+    digest_max_output_tokens: int = 450
+    digest_cache_ttl_seconds: float = 300.0
+    digest_skip_unchanged: bool = True
+    digest_webhook_url: str = ""
+    digest_event_cooldown_seconds: float = 3600.0
 
 
     @classmethod
@@ -338,6 +347,48 @@ class KubeGuardConfig:
         except ValueError:
             hist_weight = 15
 
+        # Shift / Ops Digest & Gemini AI settings
+        raw_digest_enabled = os.environ.get("DIGEST_ENABLED", "false").strip().lower()
+        digest_enabled = raw_digest_enabled in {"true", "1", "yes"}
+        gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        gemini_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+
+        raw_digest_interval = os.environ.get("DIGEST_INTERVAL_HOURS", "6.0")
+        try:
+            digest_interval_hours = float(raw_digest_interval)
+            if digest_interval_hours <= 0:
+                raise ValueError
+        except ValueError:
+            digest_interval_hours = 6.0
+
+        raw_digest_tokens = os.environ.get("DIGEST_MAX_OUTPUT_TOKENS", "450")
+        try:
+            digest_max_output_tokens = int(raw_digest_tokens)
+            if digest_max_output_tokens < 50:
+                raise ValueError
+        except ValueError:
+            digest_max_output_tokens = 450
+
+        raw_digest_cache_ttl = os.environ.get("DIGEST_CACHE_TTL_SECONDS", "300")
+        try:
+            digest_cache_ttl_seconds = float(raw_digest_cache_ttl)
+            if digest_cache_ttl_seconds < 0:
+                raise ValueError
+        except ValueError:
+            digest_cache_ttl_seconds = 300.0
+
+        raw_digest_skip = os.environ.get("DIGEST_SKIP_UNCHANGED", "true").strip().lower()
+        digest_skip_unchanged = raw_digest_skip in {"true", "1", "yes"}
+        digest_webhook_url = os.environ.get("DIGEST_WEBHOOK_URL", "").strip()
+
+        raw_digest_cd = os.environ.get("DIGEST_EVENT_COOLDOWN_SECONDS", "3600")
+        try:
+            digest_event_cooldown_seconds = float(raw_digest_cd)
+            if digest_event_cooldown_seconds < 0:
+                raise ValueError
+        except ValueError:
+            digest_event_cooldown_seconds = 3600.0
+
         return cls(
             prometheus_url=os.environ.get("PROMETHEUS_URL", "http://localhost:9090"),
             monitor_namespaces=namespaces,
@@ -409,6 +460,15 @@ class KubeGuardConfig:
             fleet_model_distribution_enabled=fleet_model_distribution_enabled,
             fleet_policy_governance_enabled=fleet_policy_governance_enabled,
             fleet_rollout_auto_promotion=fleet_rollout_auto_promotion,
+            digest_enabled=digest_enabled,
+            gemini_api_key=gemini_api_key,
+            gemini_model=gemini_model,
+            digest_interval_hours=digest_interval_hours,
+            digest_max_output_tokens=digest_max_output_tokens,
+            digest_cache_ttl_seconds=digest_cache_ttl_seconds,
+            digest_skip_unchanged=digest_skip_unchanged,
+            digest_webhook_url=digest_webhook_url,
+            digest_event_cooldown_seconds=digest_event_cooldown_seconds,
         )
 
 

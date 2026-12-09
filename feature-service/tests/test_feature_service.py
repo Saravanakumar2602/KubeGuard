@@ -5,7 +5,7 @@ from feature_service import FeatureService, MetricSample, PodMetricHistory, PodF
 from kubeguard_prometheus_client import PrometheusClient
 
 
-class DummyClient:
+class DummyClient(PrometheusClient):
     """Mock Prometheus client for offline testing."""
     def query(self, *args, **kwargs):
         return {"status": "success", "data": {"result": []}}
@@ -232,6 +232,7 @@ class TestFeatureServiceNamespaceIsolation:
         f = features[0]
 
         # Extract numerical features in the exact order required by IsolationForestDetector
+        assert f.restart_count is not None
         vector = [
             f.cpu_current,
             f.cpu_average,

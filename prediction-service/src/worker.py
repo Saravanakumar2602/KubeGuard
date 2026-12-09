@@ -81,6 +81,7 @@ class MonitoringWorker:
         time.sleep(5)
         last_retrain_check = time.time()
         last_retention_check = 0.0
+        last_digest_check = 0.0
 
         while not self._stop_event.is_set():
             cycle_start = time.time()
@@ -172,6 +173,27 @@ class MonitoringWorker:
                                 )
                                 if attempt and attempt.get("status") in ("DRY_RUN", "SUCCEEDED", "FAILED"):
                                     self.orchestrator.incident_store.record_healing_attempt(attempt)
+                                    if (
+                                        self.config.digest_enabled
+                                        and hasattr(self.orchestrator, "digest_service")
+                                        and attempt.get("status") in ("SUCCEEDED", "FAILED")
+                                    ):
+                                        self.orchestrator.digest_service.trigger_event_digest(
+                                            pod_key=f"{inc.namespace}/{inc.pod}",
+                                            reason=f"healing_{attempt.get('status').lower()}",
+                                            window_hours=1.0,
+                                        )
+
+                                if (
+                                    self.config.digest_enabled
+                                    and hasattr(self.orchestrator, "digest_service")
+                                    and inc.risk_level == "HIGH"
+                                ):
+                                    self.orchestrator.digest_service.trigger_event_digest(
+                                        pod_key=f"{inc.namespace}/{inc.pod}",
+                                        reason="high_risk_incident",
+                                        window_hours=1.0,
+                                    )
                     except Exception as heal_err:
                         logger.error(f"Error executing auto-healing scan: {heal_err}")
 
@@ -221,6 +243,37 @@ class MonitoringWorker:
                             self.orchestrator.model_store.registry.purge_old_models(self.config.ml_keep_versions)
                         except Exception as ret_err:
                             logger.error(f"Error purging old features/incidents/models: {ret_err}")
+
+                    # 7. Scheduled Shift / Ops Digest (default every 6 hours when DIGEST_ENABLED=true)
+                    digest_interval_sec = self.config.digest_interval_hours * 3600.0
+                    if (
+                        self.config.digest_enabled
+                        and hasattr(self.orchestrator, "digest_service")
+                        and (now - last_digest_check) >= digest_interval_sec
+                    ):
+                        last_digest_check = now
+                        try:
+                            lock_key = "shift_digest_lock"
+                            lock_owner = f"worker-{os.getpid()}"
+                            acquired = True
+                            if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "acquire_lock"):
+                                acquired = self.orchestrator.backend.acquire_lock(lock_key, lock_owner, ttl_seconds=120.0)
+                            if acquired:
+                                try:
+                                    digest = self.orchestrator.digest_service.generate_digest(
+                                        window_hours=self.config.digest_interval_hours,
+                                        force=False,
+                                        notify_webhook=True,
+                                    )
+                                    logger.info(
+                                        f"Generated Shift Ops Digest {digest.get('digest_id')} "
+                                        f"(source={digest.get('source')}, cached={digest.get('cached')})"
+                                    )
+                                finally:
+                                    if hasattr(self.orchestrator, "backend") and hasattr(self.orchestrator.backend, "release_lock"):
+                                        self.orchestrator.backend.release_lock(lock_key, lock_owner)
+                        except Exception as dig_err:
+                            logger.error(f"Error generating scheduled Shift Ops Digest: {dig_err}")
 
 
                 else:
