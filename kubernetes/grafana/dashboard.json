@@ -17,7 +17,8 @@
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
-  "id": 1,
+  "id": null,
+  "uid": "kubeguard-ai",
   "links": [],
   "liveNow": false,
   "panels": [
@@ -548,6 +549,8 @@
           "instant": false,
           "range": true,
           "refId": "A"
+        }
+      ]
     },
     {
       "collapsed": false,
@@ -731,6 +734,6 @@
   },
   "timepicker": {},
   "timezone": "",
-  "title": "KubeGuard AI — Cluster Health",
+  "title": "KubeGuard AI - Cluster Health",
   "version": 1
 }

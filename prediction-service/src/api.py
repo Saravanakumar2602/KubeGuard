@@ -625,7 +625,7 @@ def diagnostics(response: Response):
 
     # 3. Prometheus
     try:
-        res = orchestrator.client.query_instant("up")
+        res = orchestrator.client.query("up")
         prom_status = "HEALTHY" if res is not None else "DEGRADED"
     except Exception:
         prom_status = "UNREACHABLE"
