@@ -165,3 +165,30 @@ def run_kubectl(
 ) -> subprocess.CompletedProcess:
     """Public low-level kubectl runner for commands not covered above."""
     return _run(args, context=context, check=False)
+
+
+def ensure_namespace(
+    namespace: str,
+    context: Optional[str] = None,
+) -> bool:
+    """Ensure a Kubernetes namespace exists (idempotent)."""
+    check_res = _run(["get", "namespace", namespace], context=context, check=False)
+    if check_res.returncode == 0:
+        return True
+    create_res = _run(["create", "namespace", namespace], context=context, check=False)
+    return create_res.returncode == 0
+
+
+def create_or_update_secret(
+    name: str,
+    namespace: str,
+    literals: Dict[str, str],
+    context: Optional[str] = None,
+) -> subprocess.CompletedProcess:
+    """Create or update a generic Kubernetes Secret idempotently."""
+    ensure_namespace(namespace, context=context)
+    _run(["delete", "secret", name, "-n", namespace, "--ignore-not-found=true"], context=context, check=False)
+    args = ["create", "secret", "generic", name, "-n", namespace]
+    for k, v in literals.items():
+        args.append(f"--from-literal={k}={v}")
+    return _run(args, context=context, check=False)

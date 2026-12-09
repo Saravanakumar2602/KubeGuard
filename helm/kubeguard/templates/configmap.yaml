@@ -43,6 +43,13 @@ data:
   WEBHOOK_METHOD: {{ if .Values.webhook }}{{ .Values.webhook.method | quote }}{{ else }}"POST"{{ end }}
   WEBHOOK_HEADERS: {{ if .Values.webhook }}{{ .Values.webhook.headers | quote }}{{ else }}""{{ end }}
   WEBHOOK_TIMEOUT_SECONDS: {{ if .Values.webhook }}{{ .Values.webhook.timeoutSeconds | quote }}{{ else }}"10"{{ end }}
+  DIGEST_ENABLED: {{ if .Values.digest }}{{ .Values.digest.enabled | quote }}{{ else }}"false"{{ end }}
+  DIGEST_INTERVAL_HOURS: {{ if .Values.digest }}{{ .Values.digest.intervalHours | quote }}{{ else }}"6"{{ end }}
+  GEMINI_MODEL: {{ if .Values.digest }}{{ .Values.digest.model | quote }}{{ else }}"gemini-3.5-flash-lite"{{ end }}
+  DIGEST_MAX_OUTPUT_TOKENS: {{ if .Values.digest }}{{ .Values.digest.maxOutputTokens | quote }}{{ else }}"450"{{ end }}
+  DIGEST_CACHE_TTL_SECONDS: {{ if .Values.digest }}{{ .Values.digest.cacheTtlSeconds | quote }}{{ else }}"300"{{ end }}
+  DIGEST_SKIP_UNCHANGED: {{ if .Values.digest }}{{ .Values.digest.skipUnchanged | quote }}{{ else }}"true"{{ end }}
+  DIGEST_WEBHOOK_URL: {{ if .Values.digest }}{{ .Values.digest.webhookUrl | quote }}{{ else }}""{{ end }}
 
 
 

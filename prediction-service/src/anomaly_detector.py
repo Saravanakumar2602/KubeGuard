@@ -85,15 +85,13 @@ class IsolationForestDetector:
         ]
 
         # Validation: Reject observations with missing features
-        validated: List[float] = []
         for i, val in enumerate(features):
             if val is None:
                 raise ValueError(
                     f"Incomplete observation for pod '{f.pod}'. "
                     f"Feature index {i} is None. All features must be fully populated."
                 )
-            validated.append(float(val))
-        return validated
+        return features
 
     def fit(self, training_features: List[PodFeatures], source: str = "bootstrap", version: int = 1) -> None:
         """Train the Isolation Forest model on a set of normal observations.

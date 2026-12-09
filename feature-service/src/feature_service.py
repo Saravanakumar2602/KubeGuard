@@ -47,7 +47,7 @@ class PodFeatures:
     memory_max: float | None
     memory_min: float | None
     memory_trend: float | None  # Bytes per second
-    restart_count: int
+    restart_count: int | None
 
 
 class FeatureService:

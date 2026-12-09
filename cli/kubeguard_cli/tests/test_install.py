@@ -234,3 +234,54 @@ class TestInstallDryRun:
         assert install_called is False
         assert "Dry-run: Pre-flight checks" in result.output
 
+
+def test_install_with_enable_digest_and_gemini_key(tmp_path):
+    """`kubeguard install --enable-digest --gemini-api-key ...` creates secret and sets Helm values."""
+    (tmp_path / "Chart.yaml").write_text("name: kubeguard\nversion: 0.1.7\n")
+    (tmp_path / "templates").mkdir()
+
+    captured_set_values = {}
+    captured_secret = {}
+
+    def fake_secret(name, namespace, literals, context=None):
+        captured_secret["name"] = name
+        captured_secret["namespace"] = namespace
+        captured_secret["literals"] = literals
+        return _mock_run_ok()
+
+    def fake_install(**kwargs):
+        captured_set_values.update(kwargs.get("set_values") or {})
+        return _mock_run_ok()
+
+    with (
+        patch("kubeguard_cli.commands.install.kubectl.kubectl_exists", return_value=True),
+        patch("kubeguard_cli.commands.install.helm.helm_exists", return_value=True),
+        patch("kubeguard_cli.commands.install.kubectl.cluster_reachable", return_value=True),
+        patch("kubeguard_cli.commands.install.kubectl.get_current_context", return_value="kind-test"),
+        patch("kubeguard_cli.commands.install.helm.helm_release_exists", return_value=False),
+        patch("kubeguard_cli.commands.install.helm.helm_template", return_value=_mock_run_ok()),
+        patch("kubeguard_cli.commands.install.kubectl.create_or_update_secret", side_effect=fake_secret),
+        patch("kubeguard_cli.commands.install.helm.helm_install", side_effect=fake_install),
+        patch("kubeguard_cli.commands.install.kubectl.wait_for_deployment", return_value=True),
+    ):
+        result = runner.invoke(
+            app,
+            [
+                "install",
+                "--chart-path",
+                str(tmp_path),
+                "--enable-digest",
+                "--gemini-api-key",
+                "test-gemini-key",
+                "--digest-interval-hours",
+                "8",
+            ],
+        )
+
+    assert result.exit_code == 0
+    assert captured_secret["name"] == "kubeguard-gemini"
+    assert captured_secret["literals"] == {"gemini-api-key": "test-gemini-key"}
+    assert captured_set_values["digest.enabled"] == "true"
+    assert captured_set_values["digest.existingSecret"] == "kubeguard-gemini"
+    assert captured_set_values["digest.intervalHours"] == "8.0"
+
