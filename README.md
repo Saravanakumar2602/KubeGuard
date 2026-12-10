@@ -13,6 +13,8 @@
 **KubeGuard AI** is an AI-powered Kubernetes workload health monitoring and predictive risk platform. It continuously monitors Kubernetes workloads, detects resource anomalies and degradation trends, calculates operational risk scores (0–100), and correlates alerts into actionable incident contexts.
 
 Key Features:
+- **AI Shift / Ops Digest (`kubeguard summary` / `kubeguard digest`)**: Scheduled and on-demand plain-English cluster health briefs (`prediction-service/src/digest/`) powered by Google Gemini (or deterministic local fallback when `LLM_ENABLED=false`), summarizing risk score formulas, multi-container pod breakdowns, ML Isolation Forest anomalies, incident timelines, and auto-healing history with change-detection and token-saving cooldowns.
+- **Model Context Protocol (MCP) Server (`kubeguard mcp`)**: Read-only MCP server (`cli/kubeguard_cli/mcp/`) supporting both local `stdio` and remote `streamable-http` transports so AI agents (Antigravity, Cursor, Claude Desktop) can safely inspect cluster health, pod risks, correlated incidents, Shift/Ops Digests, healing status, model status, and fleet overview.
 - **Security Hardening & Supply-Chain Validation (Phase 32)**: Constant-time authentication token verification (`secrets.compare_digest`), Webhook remediation URL scheme and SSRF safeguards, HMAC SHA-256 signature verification, container security contexts (`seccompProfile`, `readOnlyRootFilesystem`), optional Helm NetworkPolicy manifest (`templates/networkpolicy.yaml`), model artifact payload size limits (`MAX_MODEL_SIZE_BYTES = 100MB`), SPDX 2.3 JSON Software Bill of Materials (`security/sbom/kubeguard-spdx-sbom.json`), repository security policy (`SECURITY.md`), security documentation (`docs/18_Phase32_Security_Audit.md`, `docs/security/`), and 252 passing test cases with 0 failures.
 - **KubeGuard Production Deployment & Operator Experience (Phase 31)**: Pre-configured Helm environment overlays (`values-development.yaml`, `values-production.yaml`, `values-fleet.yaml`), fail-fast startup configuration validation (`config.py`), component diagnostics (`kubeguard diagnostics`), process health checks (`kubeguard health`), Grafana Operations Dashboard (`grafana/kubeguard-operations-dashboard.json`), user operational documentation (`docs/getting-started/`, `docs/operations/`), and 236 passing baseline tests.
 - **Production Chaos Engineering & End-to-End Resilience Validation**: Fault injection test harness (`ChaosSafetyGuard`, `ChaosAuditTrail`), 20 explicit reliability invariants verified, Level 1–5 chaos failure injection (Hub replica crash failover, total Hub outage local agent continuity, PostgreSQL failure/reconnection, incomplete/truncated artifact download rejection, stale lock reclamation, simultaneous lock contention rejection, network partition handling, out-of-order event rejection, corrupted model artifact SHA-256 rejection, prohibited action injection rejection `kubectl_exec`, local safety override rejection, credential revocation, rollout pause/cancel/rollback recovery, disaster recovery RPO = 0s & RTO < 0.02s), documentation (`docs/16_Chaos_Engineering.md`), and 236 passing unit/integration/chaos tests with 0 failures.
@@ -102,6 +104,11 @@ To customize monitoring intervals or namespaces:
 kubeguard install --interval 30 --namespaces "demo,production"
 ```
 
+To install with **AI Shift / Ops Digest** enabled (automatically stores the Gemini API key in Kubernetes Secret `kubeguard-gemini`):
+```bash
+kubeguard install --enable-digest --gemini-api-key "YOUR_GEMINI_API_KEY" --digest-interval-hours 6
+```
+
 To perform a dry-run validation without modifying cluster resources:
 ```bash
 kubeguard install --dry-run
@@ -179,6 +186,18 @@ Inspect correlated incidents:
 kubeguard incidents
 ```
 
+View or generate AI Shift / Ops Digests:
+```bash
+# View latest Shift / Ops Digest
+kubeguard summary
+
+# Generate a fresh digest for the last 6 hours
+kubeguard digest --generate --hours 6
+
+# View recent digest history
+kubeguard digest --history
+```
+
 View firing Prometheus alerts:
 ```bash
 kubeguard alerts
@@ -220,7 +239,58 @@ kubectl port-forward svc/kube-prometheus-stack-grafana 3000:80 -n monitoring
 
 ---
 
-## 6. Uninstallation
+## 6. Model Context Protocol (MCP) Server for AI Agents
+
+KubeGuard includes a production-grade, **read-only MCP server** (`kubeguard mcp`) built on the official `mcp` SDK so corporate SREs and AI agents (Antigravity, Cursor, Claude Desktop, VS Code) can inspect live cluster telemetry safely.
+
+### Exposed MCP Capabilities
+- **7 Read-Only Tools** (`read_only_hint=True`, `destructive_hint=False`):
+  - `get_cluster_health` — Overall health, DB/Prometheus/K8s/worker diagnostics, and ML integrity.
+  - `list_pod_risks` — Filterable pod risk scores (`0–100`), risk tiers (`LOW`/`MEDIUM`/`HIGH`), and signals.
+  - `list_incidents` — Correlated incidents filtered by status (`ACTIVE`/`RESOLVED`), risk level, or namespace.
+  - `get_shift_digest` — Latest or freshly generated Shift / Ops Digest (`kubeguard summary`).
+  - `get_healing_status` — Auto-healing mode (`DISABLED`/`DRY-RUN`/`ACTIVE`), policy bounds, and audit history.
+  - `get_model_status` — Active ML model version, integrity verification, and candidate history.
+  - `get_fleet_overview` — Multi-cluster fleet heartbeats, registered clusters, and aggregated incidents.
+- **3 Resources:** `kubeguard://cluster/health`, `kubeguard://incidents/active`, `kubeguard://digest/latest`
+- **2 Prompts:** `triage_high_risk_pods`, `shift_handover_brief`
+
+### Two Ways to Connect
+
+1. **Automatic (`stdio` — Recommended for Local IDEs)**
+   The AI client spawns `kubeguard mcp` automatically in the background (connects via `kubectl port-forward` or `--url` / `KUBEGUARD_API_URL`). Add this to your AI client's `mcp_config.json` (for Antigravity: `~/.gemini/config/mcp_config.json`):
+   ```json
+   {
+     "mcpServers": {
+       "kubeguard": {
+         "command": "kubeguard",
+         "args": ["mcp"]
+       }
+     }
+   }
+   ```
+
+2. **Manual / Hosted (`streamable-http` — For Teams & Shared Servers)**
+   Run the server manually (or deploy it centrally):
+   ```bash
+   kubeguard mcp --transport streamable-http --host 127.0.0.1 --port 8088
+   ```
+   Then point your AI client's `mcp_config.json` to the HTTP endpoint:
+   ```json
+   {
+     "mcpServers": {
+       "kubeguard": {
+         "url": "http://127.0.0.1:8088/mcp"
+       }
+     }
+   }
+   ```
+
+*(You can verify the HTTP endpoint directly by sending an MCP `initialize` `POST` request to `http://127.0.0.1:8088/mcp`, or inside Antigravity via **Additional Options (`...`) > MCP Servers**.)*
+
+---
+
+## 7. Uninstallation
 
 To uninstall KubeGuard from your cluster:
 
@@ -234,7 +304,7 @@ kubeguard uninstall
 
 ---
 
-## 7. Current Limitations
+## 8. Current Limitations
 
 - **Single-Replica Storage**: KubeGuard currently uses an embedded SQLite database on a `ReadWriteOnce` PersistentVolume (`replicaCount: 1`). It cannot be scaled horizontally to multiple replicas without state divergence.
 - **API Authentication Scope**: Basic API token authentication protects prediction and incident endpoints. Enterprise RBAC/IAM is not yet implemented.
@@ -244,6 +314,36 @@ kubeguard uninstall
 # 🛠️ PATH B — DEVELOPER GUIDE
 
 Follow this guide if you are contributing to KubeGuard AI or modifying its source code.
+
+## 0. Project Structure
+
+```text
+KubeGuard/
+├── collector-service/        # Prometheus & Kubernetes metrics collection
+├── feature-service/          # Rolling trend features & Isolation Forest input builder
+├── prediction-service/       # Core API, ML Anomaly Detector, Rule Engine & Worker
+│   └── src/
+│       ├── chaos/            # Chaos safety guard & audit helpers
+│       ├── digest/           # Shift / Ops Digest collector, Gemini client & service
+│       ├── fleet/            # Multi-cluster fleet sync, registry & policy governance
+│       ├── healing/          # Closed-loop auto-healing engine, policy & verifier
+│       └── storage/          # SQLite / PostgreSQL backends, migrations & DR backups
+├── cli/                      # PyPI package `kubeguard-cli` (`kubeguard` CLI)
+│   └── kubeguard_cli/
+│       ├── commands/         # CLI subcommands (pods, incidents, digest, mcp, install, ...)
+│       ├── mcp/              # Read-only MCP server & KubeGuard API client
+│       ├── storage/          # CLI backup/restore storage helpers
+│       ├── utils/            # Helm, kubectl, Rich output & port-forward helpers
+│       └── tests/            # CLI & MCP unit test suite
+├── helm/kubeguard/           # Production Helm chart & environment value overlays
+├── kubernetes/               # Raw Kubernetes manifests & RBAC templates
+├── grafana/                  # Pre-built Grafana dashboards
+├── benchmarks/               # Performance & load benchmarks
+├── security/                 # SPDX 2.3 SBOM & security artifacts
+├── scripts/                  # Operational & validation scripts
+├── tests/                    # Integration & SRE test suites
+└── docs/                     # Architecture, operations, security & release docs
+```
 
 ## 1. Local Setup
 

@@ -20,6 +20,8 @@ Traditional Kubernetes monitoring tools are strictly reactive—firing alerts on
 - **Closed-Loop Auto-Healing**: Executes policy-bounded remediation actions (`RESTART_POD`, `ROLLOUT_RESTART`, `POD_EVICT`) with strict rate limiting, cooldown protection, and Pod Disruption Budget (PDB) enforcement.
 - **Enterprise ML Model Governance**: Provides candidate model validation, shadow canary isolation, cryptographic checksum verification, and instant rollback.
 - **Automated Backup & Disaster Recovery (Phase 35)**: Delivers transactional database backup creation, online WAL snapshotting, SHA-256 package verification, retention pruning, and off-site synchronization.
+- **AI Shift / Ops Digest (`kubeguard summary` / `kubeguard digest`)**: Generates scheduled and on-demand plain-English cluster health briefs with risk formulas, multi-container pod breakdowns, ML anomaly context, and healing summaries.
+- **Model Context Protocol (MCP) Server (`kubeguard mcp`)**: Exposes 7 read-only MCP tools, 3 resources, and 2 triage prompts over `stdio` or `streamable-http` for AI agents (Antigravity, Cursor, Claude Desktop).
 
 ---
 
@@ -62,6 +64,8 @@ KubeGuard operates as a non-invasive, security-hardened service inside your Kube
                                            │  - kubeguard model        │
                                            │  - kubeguard backup       │
                                            │  - kubeguard fleet        │
+                                           │  - kubeguard summary      │
+                                           │  - kubeguard mcp          │
                                            └───────────────────────────┘
 ```
 
@@ -132,6 +136,9 @@ kubeguard status --json
 
 # Install KubeGuard using the public OCI Helm chart (no source clone required)
 kubeguard install --namespaces "default,production" --interval 30
+
+# Install with AI Shift / Ops Digest enabled (stores key in Secret 'kubeguard-gemini')
+kubeguard install --enable-digest --gemini-api-key "YOUR_GEMINI_API_KEY" --digest-interval-hours 6
 
 # Install using a local chart checkout during development
 kubeguard install --chart-path ./helm/kubeguard
@@ -232,7 +239,48 @@ kubeguard fleet list
 kubeguard fleet status
 ```
 
-### 9. Clean Uninstallation
+### 9. AI Shift / Ops Digests (`summary` / `digest`)
+
+```bash
+# View the latest Shift / Ops Digest
+kubeguard summary
+
+# Generate a fresh digest for the last 6 hours (or force bypass change-detection)
+kubeguard digest --generate --hours 6
+kubeguard digest --generate --force
+
+# View recent digest history with token usage
+kubeguard digest --history --limit 10
+```
+
+### 10. Model Context Protocol (MCP) Server (`kubeguard mcp`)
+
+Expose 7 read-only tools (`get_cluster_health`, `list_pod_risks`, `list_incidents`, `get_shift_digest`, `get_healing_status`, `get_model_status`, `get_fleet_overview`), 3 resources, and 2 prompts to AI agents:
+
+```bash
+# 1. Automatic stdio mode (configured in your AI client's mcp_config.json)
+kubeguard mcp
+
+# 2. Manual / shared HTTP mode (streamable-http)
+kubeguard mcp --transport streamable-http --host 127.0.0.1 --port 8088
+
+# 3. Point directly to an in-cluster or port-forwarded KubeGuard API URL
+kubeguard mcp --url http://127.0.0.1:8000
+```
+
+Add `"kubeguard"` to your AI client's `mcp_config.json` (e.g. `~/.gemini/config/mcp_config.json` for Antigravity):
+```json
+{
+  "mcpServers": {
+    "kubeguard": {
+      "command": "kubeguard",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### 11. Clean Uninstallation
 
 ```bash
 # Remove KubeGuard Helm release and associated runtime resources
