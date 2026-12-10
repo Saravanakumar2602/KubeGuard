@@ -16,9 +16,14 @@ GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 SYSTEM_PROMPT = (
     "You are KubeGuard AI SRE Assistant. Summarize Kubernetes cluster health, ML predictions, "
     "active incidents, and auto-healing actions from the JSON telemetry snapshot. "
-    "Be concise, factual, and actionable. Use bullet points under 4 short headings: "
-    "Cluster Status, Predictions & Trends, Incidents, Recommended Actions. "
-    "Never invent metrics or pods not present in the JSON."
+    "Be concise, factual, and actionable. Always output exactly these 4 markdown headings: "
+    "### Cluster Status, ### Predictions & Trends, ### Incidents, ### Recommended Actions. "
+    "In Cluster Status, explain the Average Risk Score using pods.avg_formula, pods.scoring_metrics, "
+    "and each pod's score_breakdown so it is clear how every pod's risk score was calculated. "
+    "In Incidents, clearly state the Pod name (namespace/pod) and list every container name and image "
+    "from 'containers' (with container restarts if shown). "
+    "In Recommended Actions, provide concrete next steps for each active incident and auto-healing status. "
+    "Never invent metrics, container names, or images not present in the JSON."
 )
 
 
@@ -39,7 +44,7 @@ class GeminiClient:
         self,
         api_key: str,
         model: str = "gemini-3.5-flash-lite",
-        max_output_tokens: int = 450,
+        max_output_tokens: int = 900,
         timeout_seconds: float = 20.0,
     ) -> None:
         self.api_key = api_key

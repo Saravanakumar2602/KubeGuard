@@ -191,3 +191,46 @@ def test_digest_4_buckets_trend_escalations_and_event_cooldown(tmp_path):
     # Second immediate trigger for same pod is suppressed by cooldown
     d_event_2 = svc.trigger_event_digest("demo/payment-high-risk", reason="high_risk_incident")
     assert d_event_2 is None
+
+
+def test_digest_includes_avg_formula_and_multi_container_images(tmp_path):
+    """Verify avg_formula, scoring_metrics, and multi-container image details appear in snapshot and summary."""
+    kubeguard_pod_risk_score.clear()
+    kubeguard_pod_risk_level.clear()
+    kubeguard_pod_risk_score.labels(namespace="demo", pod="payment-high-risk").set(70)
+    kubeguard_pod_risk_level.labels(namespace="demo", pod="payment-high-risk", level="HIGH").set(1)
+    kubeguard_pod_risk_score.labels(namespace="demo", pod="frontend-low-risk").set(0)
+    kubeguard_pod_risk_level.labels(namespace="demo", pod="frontend-low-risk", level="LOW").set(1)
+
+    db_path = str(tmp_path / "digest_containers.db")
+    orch = _DummyOrchestrator(db_path=db_path, gemini_api_key="")
+    orch.incident_store.create_incident(
+        Incident(
+            incident_id="demo/payment-high-risk/3",
+            namespace="demo",
+            pod="payment-high-risk",
+            risk_level="HIGH",
+            risk_score=70,
+            recommendation="Check container image.",
+        )
+    )
+
+    builder = DigestPayloadBuilder(orch)
+    fake_containers = {
+        ("demo", "payment-high-risk"): [
+            {"name": "payment-api", "image": "ghcr.io/company/payment:v2.4.1", "restarts": 5, "ready": True},
+            {"name": "envoy-sidecar", "image": "envoyproxy/envoy:v1.29", "restarts": 0, "ready": True},
+        ]
+    }
+    with patch.object(builder, "_collect_pod_containers", return_value=fake_containers):
+        svc = DigestService(orch, payload_builder=builder)
+        digest = svc.generate_digest(window_hours=6.0)
+
+    pods_block = digest["snapshot"]["pods"]
+    assert "(70 + 0) / 2 = 35.0" in pods_block["avg_formula"]
+    assert len(pods_block["scoring_metrics"]) >= 4
+    inc_containers = digest["snapshot"]["incidents"]["items"][0]["containers"]
+    assert inc_containers[0]["image"] == "ghcr.io/company/payment:v2.4.1"
+    assert inc_containers[1]["image"] == "envoyproxy/envoy:v1.29"
+    assert "ghcr.io/company/payment:v2.4.1" in digest["summary_text"]
+    assert "envoyproxy/envoy:v1.29" in digest["summary_text"]

@@ -102,7 +102,7 @@ class KubeGuardConfig:
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     digest_interval_hours: float = 6.0
-    digest_max_output_tokens: int = 450
+    digest_max_output_tokens: int = 900
     digest_cache_ttl_seconds: float = 300.0
     digest_skip_unchanged: bool = True
     digest_webhook_url: str = ""
@@ -361,13 +361,13 @@ class KubeGuardConfig:
         except ValueError:
             digest_interval_hours = 6.0
 
-        raw_digest_tokens = os.environ.get("DIGEST_MAX_OUTPUT_TOKENS", "450")
+        raw_digest_tokens = os.environ.get("DIGEST_MAX_OUTPUT_TOKENS", "900")
         try:
             digest_max_output_tokens = int(raw_digest_tokens)
             if digest_max_output_tokens < 50:
                 raise ValueError
         except ValueError:
-            digest_max_output_tokens = 450
+            digest_max_output_tokens = 900
 
         raw_digest_cache_ttl = os.environ.get("DIGEST_CACHE_TTL_SECONDS", "300")
         try:

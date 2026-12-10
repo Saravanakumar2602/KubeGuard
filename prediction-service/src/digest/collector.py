@@ -22,8 +22,9 @@ class DigestPayloadBuilder:
         window_start = now - (window_hours * 3600.0)
 
         latest_features = self._collect_latest_features()
-        incidents_summary, ml_raw_scores = self._collect_incidents(window_start, now)
-        pods_summary = self._collect_pod_scores(latest_features, ml_raw_scores, previous_avg_risk)
+        pod_containers = self._collect_pod_containers()
+        incidents_summary, ml_raw_scores = self._collect_incidents(window_start, now, pod_containers)
+        pods_summary = self._collect_pod_scores(latest_features, ml_raw_scores, pod_containers, previous_avg_risk)
         healing_summary = self._collect_healing(window_start)
         model_summary = self._collect_model_info()
 
@@ -57,10 +58,70 @@ class DigestPayloadBuilder:
             pass
         return latest
 
+    def _collect_pod_containers(self) -> Dict[Tuple[str, str], List[Dict[str, Any]]]:
+        """Collect container names, images, and restart counts per pod via Kubernetes API with Prometheus fallback."""
+        containers_map: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        namespaces = getattr(self.orchestrator.config, "monitor_namespaces", []) or ["demo"]
+
+        # 1. Try Kubernetes CoreV1Api (accurate for multi-container pods + sidecars)
+        try:
+            from kubernetes import client, config as k8s_config
+
+            try:
+                k8s_config.load_incluster_config()
+            except Exception:
+                k8s_config.load_kube_config()
+
+            v1 = client.CoreV1Api()
+            for ns in namespaces:
+                pod_list = v1.list_namespaced_pod(namespace=ns)
+                for p in pod_list.items:
+                    pod_name = p.metadata.name
+                    status_by_name = {
+                        cs.name: cs for cs in (getattr(p.status, "container_statuses", None) or [])
+                    }
+                    c_list: List[Dict[str, Any]] = []
+                    for c in (getattr(p.spec, "containers", None) or []):
+                        cs = status_by_name.get(c.name)
+                        c_list.append({
+                            "name": c.name,
+                            "image": c.image,
+                            "restarts": int(cs.restart_count) if cs else 0,
+                            "ready": bool(cs.ready) if cs else False,
+                        })
+                    if c_list:
+                        containers_map[(ns, pod_name)] = c_list
+            if containers_map:
+                return containers_map
+        except Exception:
+            pass
+
+        # 2. Fallback to Prometheus container_cpu_usage_seconds_total labels
+        prom_client = getattr(self.orchestrator, "client", None)
+        if prom_client and hasattr(prom_client, "query"):
+            for ns in namespaces:
+                try:
+                    data = prom_client.query(f'container_cpu_usage_seconds_total{{namespace="{ns}"}}')
+                    for item in data.get("result", []):
+                        m = item.get("metric", {})
+                        pod_name = m.get("pod")
+                        c_name = m.get("container")
+                        image = m.get("image", "unknown")
+                        if pod_name and c_name and c_name != "POD":
+                            containers_map.setdefault((ns, pod_name), []).append({
+                                "name": c_name,
+                                "image": image,
+                            })
+                except Exception:
+                    pass
+
+        return containers_map
+
     def _collect_pod_scores(
         self,
         latest_features: Dict[Tuple[str, str], Dict[str, float]],
         ml_raw_scores: Dict[Tuple[str, str], str],
+        pod_containers: Dict[Tuple[str, str], List[Dict[str, Any]]],
         previous_avg_risk: Optional[float],
     ) -> Dict[str, Any]:
         """Collect current pod risk scores, levels, overall trend, and latest resource trends."""
@@ -156,6 +217,26 @@ class DigestPayloadBuilder:
             if raw_anom is not None:
                 pod_entry["ml_raw"] = raw_anom
 
+            c_list = pod_containers.get((ns, pod_name))
+            if c_list:
+                pod_entry["containers"] = c_list
+
+            # Explain how this pod's risk score was derived from signals
+            parts: List[str] = []
+            if is_anomaly:
+                parts.append("ML anomaly (+40)")
+            if mem_trend_bps > 1000.0:
+                parts.append(f"memory growth {mem_trend_bps} B/s (+25)")
+            if cpu_trend > 0.0001:
+                parts.append(f"CPU trend {cpu_trend} c/s (+20)")
+            elif feat_info and feat_info.get("cpu_cur", 0.0) >= 0.8:
+                parts.append(f"high CPU {feat_info['cpu_cur']}c (+15)")
+            if restarts >= 4:
+                parts.append(f"{restarts} restarts (+15)")
+            elif restarts >= 1:
+                parts.append(f"{restarts} restart(s) (+5)")
+            pod_entry["score_breakdown"] = " + ".join(parts) if parts else "healthy baseline (0)"
+
             pods.append(pod_entry)
 
         pods.sort(key=lambda p: (-p["score"], p["ns"], p["pod"]))
@@ -169,16 +250,31 @@ class DigestPayloadBuilder:
             elif avg_delta <= -2.0:
                 risk_trend = "down"
 
+        score_terms = " + ".join(str(p["score"]) for p in pods)
+        avg_formula = f"({score_terms}) / {len(pods)} = {avg_risk}" if pods else "0 pods = 0.0"
+
         return {
             "total": len(pods),
             "counts": counts,
             "avg_risk_score": avg_risk,
             "avg_risk_delta": avg_delta,
             "risk_trend": risk_trend,
+            "avg_formula": avg_formula,
+            "scoring_metrics": [
+                "IsolationForest ML anomaly (+40, 11 CPU/memory/restart features)",
+                "Memory growth trend >1000 B/s (+25)",
+                "CPU trend & sustained usage (up to +30)",
+                "Container restart count (+5 warning, +15+ critical)",
+            ],
             "top_pods": pods[: self.max_pods],
         }
 
-    def _collect_incidents(self, window_start: float, now: float) -> Tuple[Dict[str, Any], Dict[Tuple[str, str], str]]:
+    def _collect_incidents(
+        self,
+        window_start: float,
+        now: float,
+        pod_containers: Dict[Tuple[str, str], List[Dict[str, Any]]],
+    ) -> Tuple[Dict[str, Any], Dict[Tuple[str, str], str]]:
         """Collect active/resolved incidents, escalations, correlated alerts, and raw ML scores."""
         store = getattr(self.orchestrator, "incident_store", None)
         ml_raw_scores: Dict[Tuple[str, str], str] = {}
@@ -225,7 +321,7 @@ class DigestPayloadBuilder:
                 except Exception:
                     created_ts = now
 
-            items.append({
+            inc_item: Dict[str, Any] = {
                 "ns": inc.namespace,
                 "pod": inc.pod,
                 "risk": inc.risk_level,
@@ -234,7 +330,11 @@ class DigestPayloadBuilder:
                 "signals": signals,
                 "alerts": alerts,
                 "rec": inc.recommendation,
-            })
+            }
+            c_list = pod_containers.get((inc.namespace, inc.pod))
+            if c_list:
+                inc_item["containers"] = c_list
+            items.append(inc_item)
 
         return {
             "active": len(active_list),

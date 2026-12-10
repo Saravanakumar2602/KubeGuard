@@ -210,29 +210,57 @@ class DigestService:
         heal = snapshot["healing"]
 
         lines = [
-            f"### Cluster Status ({snapshot['window_hours']}h Shift Digest)",
-            f"- Monitored Pods: {pods['total']} (HIGH: {counts.get('HIGH', 0)}, MEDIUM: {counts.get('MEDIUM', 0)}, LOW: {counts.get('LOW', 0)})",
-            f"- Average Risk Score: {pods.get('avg_risk_score', 0.0)} (trend: {pods.get('risk_trend', 'stable')}, delta: {pods.get('avg_risk_delta', 0.0)})",
-            "",
-            "### Predictions & Trends",
-            f"- ML Model: {pred['algorithm']} {pred['model_version']} ({pred['source']}, {pred['feature_samples']} stored samples)",
+            f"### Cluster Status",
+            f"- **Monitored Pods:** {pods['total']} total ({counts.get('HIGH', 0)} HIGH, {counts.get('MEDIUM', 0)} MEDIUM, {counts.get('LOW', 0)} LOW).",
+            f"- **Average Risk Score:** {pods.get('avg_risk_score', 0.0)} (trend: {pods.get('risk_trend', 'stable')}, delta: {pods.get('avg_risk_delta', 0.0)}) — Formula: `{pods.get('avg_formula', 'N/A')}`.",
+            f"- **Metrics Used for Risk Scoring:** {'; '.join(pods.get('scoring_metrics', []))}.",
+            "- **How Each Pod's Score Was Calculated:**",
         ]
-        for p in pods["top_pods"][:5]:
+        for p in pods["top_pods"][:10]:
             lines.append(
-                f"- {p['ns']}/{p['pod']}: {p['risk']} ({p['score']}/100) | anomaly={p['anomaly']} | mem_trend={p['mem_bps']} B/s | restarts={p['restarts']}"
+                f"  - Pod `{p['ns']}/{p['pod']}` = **{p['score']}/100 ({p['risk']})**: {p.get('score_breakdown', 'baseline')}."
             )
 
         lines.extend([
             "",
-            "### Incidents & Auto-Healing",
-            f"- Active Incidents: {inc['active']} | Resolved in Window: {inc['resolved_in_window']}",
-            f"- Auto-Healing Mode: {heal['mode']} ({heal['attempts_in_window']} attempts in window)",
+            "### Predictions & Trends",
+            f"- **ML Model:** {pred['algorithm']} {pred['model_version']} ({pred['source']}, {pred['feature_samples']} stored samples).",
         ])
+        for p in pods["top_pods"][:10]:
+            c_desc = ""
+            if p.get("containers"):
+                c_desc = " | Containers: " + ", ".join(f"`{c['name']}` (`{c['image']}`)" for c in p["containers"])
+            lines.append(
+                f"- Pod `{p['ns']}/{p['pod']}`: {p['risk']} ({p['score']}/100) | anomaly={p['anomaly']} | mem_trend={p['mem_bps']} B/s | restarts={p['restarts']}{c_desc}"
+            )
+
+        lines.extend([
+            "",
+            "### Incidents",
+            f"- **Active Incidents:** {inc['active']} (Resolved in window: {inc['resolved_in_window']}, Auto-Healing: {heal['mode']} with {heal['attempts_in_window']} attempts).",
+        ])
+        for item in inc.get("items", [])[:10]:
+            c_desc = ""
+            if item.get("containers"):
+                c_desc = " | Affected containers: " + ", ".join(
+                    f"`{c['name']}` (Image: `{c['image']}`, Restarts: {c.get('restarts', 0)})"
+                    for c in item["containers"]
+                )
+            lines.append(
+                f"- **Pod `{item['ns']}/{item['pod']}`** ({item['risk']}, score: {item['score']}, signals: {', '.join(item.get('signals', []))}).{c_desc}"
+            )
         if inc.get("escalations"):
-            lines.append(f"- Recent Escalations: {'; '.join(inc['escalations'][:3])}")
-        if inc["items"]:
-            top_inc = inc["items"][0]
-            lines.append(f"- Top Recommendation ({top_inc['ns']}/{top_inc['pod']}): {top_inc['rec']}")
+            lines.append(f"- **Recent Escalations:** {'; '.join(inc['escalations'][:3])}")
+
+        lines.extend([
+            "",
+            "### Recommended Actions",
+        ])
+        if inc.get("items"):
+            for item in inc["items"][:5]:
+                lines.append(f"- **Pod `{item['ns']}/{item['pod']}`:** {item.get('rec', 'Monitor pod metrics.')}")
+        else:
+            lines.append("- All monitored pods are operating within normal baselines. No immediate action required.")
 
         return "\n".join(lines)
 
