@@ -179,7 +179,7 @@ digest:
   enabled: false
   intervalHours: 6
   model: "gemini-3.5-flash-lite"
-  maxOutputTokens: 450
+  maxOutputTokens: 900
   cacheTtlSeconds: 300
   skipUnchanged: true
   webhookUrl: ""
