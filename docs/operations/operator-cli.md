@@ -29,6 +29,8 @@ kubeguard --namespace kubeguard --context my-cluster <command>
 | `kubeguard healing history` | View audit records of healing decisions and executions |
 | `kubeguard backup` | Perform DB backups and disaster recovery restores |
 | `kubeguard fleet` | Inspect multi-cluster fleet synchronization status |
+| `kubeguard digest` / `summary` | View or generate AI Shift / Ops Digests |
+| `kubeguard mcp` | Run the read-only MCP server (`stdio` or `streamable-http`) for AI agents |
 
 ---
 
@@ -39,4 +41,19 @@ All CLI commands support `--json` for automation and script integration:
 kubeguard diagnostics --json
 kubeguard status --json
 kubeguard incidents --json
+kubeguard digest --json
+```
+
+---
+
+## AI Shift / Ops Digest & MCP Agent Integration
+
+```bash
+# View latest Shift / Ops Digest or generate a fresh 6h brief
+kubeguard summary
+kubeguard digest --generate --hours 6
+
+# Start MCP server for AI agents (automatic via mcp_config.json stdio, or HTTP mode)
+kubeguard mcp
+kubeguard mcp --transport streamable-http --host 127.0.0.1 --port 8088
 ```
