@@ -54,11 +54,17 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Lowercase repository owner for GHCR
+        id: owner
+        run: echo "lower=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/kubeguard-prediction-service
+          images: ghcr.io/${{ steps.owner.outputs.lower }}/kubeguard-prediction-service
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
@@ -88,10 +94,13 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.repository_owner }}" --password-stdin
 
       - name: Package and Push Helm Chart OCI
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          OWNER_LOWER="${GITHUB_REPOSITORY_OWNER,,}"
           helm package helm/kubeguard --version "$VERSION" --app-version "$VERSION"
-          helm push "kubeguard-${VERSION}.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+          helm push "kubeguard-${VERSION}.tgz" "oci://ghcr.io/${OWNER_LOWER}/charts"
 
   cli-release:
     name: Build & Publish CLI to PyPI
