@@ -30,6 +30,9 @@ jobs:
           pip install -e ./cli[dev]
 
       - name: Run Test Suite
+        env:
+          FEATURE_STORE_PATH: ${{ runner.temp }}/kubeguard.db
+          MODEL_PATH: ${{ runner.temp }}/kubeguard-isolation-forest.joblib
         run: |
           pytest prediction-service/tests cli/kubeguard_cli/tests -v
 
