@@ -10,6 +10,16 @@ This Helm chart packages KubeGuard AI prediction pipeline services, Observabilit
 
 ---
 
+## Publishing to GHCR
+
+The chart declares its source repository in `Chart.yaml` so GHCR can associate
+the OCI package with this repository. If the package already exists but was
+published without this association, grant this repository **Write** access in
+the package's **Manage Actions access** settings before rerunning the release
+workflow.
+
+---
+
 ## Installation
 
 To install KubeGuard using this chart into the `kubeguard` namespace:

@@ -4,6 +4,9 @@ description: A Helm chart to deploy KubeGuard AI observatory prediction pipeline
 type: application
 version: 0.3.0
 appVersion: "0.3.0"
+home: https://github.com/Saravanakumar2602/KubeGuard
+sources:
+  - https://github.com/Saravanakumar2602/KubeGuard
 maintainers:
   - name: Saravanakumar G
 
