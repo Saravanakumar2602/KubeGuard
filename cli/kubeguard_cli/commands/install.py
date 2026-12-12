@@ -86,11 +86,29 @@ def install(
         "--enable-digest",
         help="Enable scheduled Shift / Ops Digest summaries.",
     ),
+    llm_provider: Optional[str] = typer.Option(
+        None,
+        "--llm-provider",
+        envvar="LLM_PROVIDER",
+        help="Enterprise LLM provider for Shift / Ops Digests: auto, gemini, openai, anthropic, or none.",
+    ),
     gemini_api_key: Optional[str] = typer.Option(
         None,
         "--gemini-api-key",
         envvar="GEMINI_API_KEY",
         help="Gemini API key (stored securely in Kubernetes Secret 'kubeguard-gemini').",
+    ),
+    openai_api_key: Optional[str] = typer.Option(
+        None,
+        "--openai-api-key",
+        envvar="OPENAI_API_KEY",
+        help="OpenAI API key (stored securely in Kubernetes Secret 'kubeguard-openai').",
+    ),
+    anthropic_api_key: Optional[str] = typer.Option(
+        None,
+        "--anthropic-api-key",
+        envvar="ANTHROPIC_API_KEY",
+        help="Anthropic API key (stored securely in Kubernetes Secret 'kubeguard-anthropic').",
     ),
     digest_interval_hours: Optional[float] = typer.Option(
         None,
@@ -230,12 +248,25 @@ def install(
         set_values["image.repository"] = image_repository
     if image_tag is not None:
         set_values["image.tag"] = image_tag
-    if enable_digest or gemini_api_key:
+    if enable_digest or gemini_api_key or openai_api_key or anthropic_api_key:
         set_values["digest.enabled"] = "true"
+    if llm_provider is not None:
+        prov_clean = llm_provider.strip().lower()
+        if prov_clean not in {"auto", "gemini", "openai", "anthropic", "none"}:
+            print_error(
+                f"Invalid --llm-provider '{llm_provider}'.",
+                hint="Choose one of: auto, gemini, openai, anthropic, none.",
+            )
+        set_values["digest.provider"] = prov_clean
     if digest_interval_hours is not None:
         set_values["digest.intervalHours"] = str(digest_interval_hours)
     if gemini_api_key:
         set_values["digest.existingSecret"] = "kubeguard-gemini"
+        set_values["digest.gemini.existingSecret"] = "kubeguard-gemini"
+    if openai_api_key:
+        set_values["digest.openai.existingSecret"] = "kubeguard-openai"
+    if anthropic_api_key:
+        set_values["digest.anthropic.existingSecret"] = "kubeguard-anthropic"
 
     # Render/validate template before execution where templates exist or for OCI
     has_templates = is_oci or os.path.isdir(os.path.join(resolved_chart, "templates"))
@@ -260,21 +291,28 @@ def install(
         print_success("Dry-run: Pre-flight checks and chart template rendering completed successfully. No changes applied.")
         return
 
-    # Create Gemini Secret if API key was provided
-    if gemini_api_key:
-        print_info("Creating Kubernetes Secret 'kubeguard-gemini' for Gemini API key...")
+    # Create provider Secrets if API keys were provided
+    provider_secrets = [
+        ("kubeguard-gemini", "gemini-api-key", gemini_api_key, "Gemini"),
+        ("kubeguard-openai", "openai-api-key", openai_api_key, "OpenAI"),
+        ("kubeguard-anthropic", "anthropic-api-key", anthropic_api_key, "Anthropic"),
+    ]
+    for sec_name, sec_key, sec_val, label in provider_secrets:
+        if not sec_val:
+            continue
+        print_info(f"Creating Kubernetes Secret '{sec_name}' for {label} API key...")
         sec_res = kubectl.create_or_update_secret(
-            name="kubeguard-gemini",
+            name=sec_name,
             namespace=namespace,
-            literals={"gemini-api-key": gemini_api_key},
+            literals={sec_key: sec_val},
             context=context,
         )
         if sec_res.returncode != 0:
             print_error(
-                f"Failed to create Secret 'kubeguard-gemini': {sec_res.stderr.strip()}",
+                f"Failed to create Secret '{sec_name}': {sec_res.stderr.strip()}",
                 hint=f"Check RBAC permissions in namespace '{namespace}'.",
             )
-        print_success("Secret 'kubeguard-gemini' configured")
+        print_success(f"Secret '{sec_name}' configured")
 
     # ------------------------------------------------------------------
     # 4. Install

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from typing import Optional
 
 import requests
@@ -156,17 +157,21 @@ def history(
                     st_styled = f"[bold yellow]{st}[/bold yellow]"
 
                 dry_run_str = "YES" if r.get("dry_run") else "NO"
-                ts = r.get("requested_at", "")
-                if "T" in ts:
-                    ts = ts.split("T")[1].rstrip("Z")
+                raw_ts = r.get("requested_at", "")
+                if isinstance(raw_ts, (int, float)):
+                    ts = time.strftime("%H:%M:%S", time.gmtime(float(raw_ts)))
+                else:
+                    ts = str(raw_ts)
+                    if "T" in ts:
+                        ts = ts.split("T")[1].rstrip("Z")
 
-                target = r.get("pod") or r.get("workload", "")
+                target = str(r.get("pod") or r.get("workload", ""))
                 rows.append([
-                    r.get("attempt_id", "")[:12],
-                    r.get("incident_id", "")[:12],
-                    r.get("namespace", ""),
+                    str(r.get("attempt_id", ""))[:12],
+                    str(r.get("incident_id", ""))[:12],
+                    str(r.get("namespace", "")),
                     target,
-                    r.get("action", ""),
+                    str(r.get("action", "")),
                     st_styled,
                     dry_run_str,
                     ts,

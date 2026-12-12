@@ -11,28 +11,43 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from digest.collector import DigestPayloadBuilder
-from digest.gemini_client import GeminiClient
+from digest.guardrails import DigestGuardrails
+from digest.providers import BaseLLMClient, create_llm_client
 
 logger = logging.getLogger("kubeguard-digest-service")
 
 
 class DigestService:
-    """Coordinates Shift / Ops Digest generation, AI quota optimization, persistence, and webhook delivery."""
+    """Coordinates Shift / Ops Digest generation, AI quota optimization, guardrails, persistence, and webhook delivery."""
 
     def __init__(
         self,
         orchestrator: Any,
-        gemini_client: Optional[GeminiClient] = None,
-        payload_builder: Optional[DigestPayloadBuilder] = None,
+        gemini_client: Optional[BaseLLMClient] = None,
+        payload_builder: Optional[Any] = None,
+        llm_client: Optional[BaseLLMClient] = None,
+        guardrails: Optional[DigestGuardrails] = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.config = orchestrator.config
         self.backend = orchestrator.backend
         self.builder = payload_builder or DigestPayloadBuilder(orchestrator)
-        self.gemini_client = gemini_client or GeminiClient(
-            api_key=self.config.gemini_api_key,
-            model=self.config.gemini_model,
-            max_output_tokens=self.config.digest_max_output_tokens,
+        # Prefer explicit llm_client, then legacy gemini_client, then config factory
+        if llm_client is not None:
+            self.llm_client: Optional[BaseLLMClient] = llm_client
+        elif gemini_client is not None:
+            self.llm_client = gemini_client
+        else:
+            self.llm_client = create_llm_client(self.config)
+        # Backwards-compatible alias for any callers referencing self.gemini_client
+        self.gemini_client = self.llm_client
+        self.guardrails = guardrails or DigestGuardrails(
+            enabled=bool(getattr(self.config, "digest_guardrails_enabled", True)),
+            max_payload_bytes=int(getattr(self.config, "digest_max_payload_bytes", 32000)),
+            max_daily_calls=int(getattr(self.config, "digest_max_daily_calls", 48)),
+            max_daily_tokens=int(getattr(self.config, "digest_max_daily_tokens", 100000)),
+            failure_threshold=int(getattr(self.config, "digest_circuit_breaker_threshold", 3)),
+            cooldown_seconds=float(getattr(self.config, "digest_circuit_breaker_cooldown_seconds", 300.0)),
         )
         self._last_cached_at: float = 0.0
         self._last_cached_digest: Optional[Dict[str, Any]] = None
@@ -97,23 +112,61 @@ class DigestService:
                 logger.info("Shift Ops Digest skipped Gemini API call (cluster state unchanged).")
                 return latest_copy
 
-        # Call Gemini if API key is configured, else fall back cleanly to deterministic summary
-        model_used = self.config.gemini_model
+        # Resolve active LLM connector (supports Gemini, OpenAI, Anthropic, or none/air-gapped)
+        active_client = self.llm_client
+        provider_name = getattr(active_client, "provider_name", "gemini") if active_client else "none"
+        model_used = getattr(active_client, "model", getattr(self.config, "gemini_model", "local")) if active_client else "local"
         source = "local_fallback"
         prompt_tokens = 0
         output_tokens = 0
+        guardrail_status = "skipped"
+        guardrail_violations: List[str] = []
+        redactions = 0
 
-        if self.config.gemini_api_key:
-            try:
-                res = self.gemini_client.summarize(snapshot)
-                summary_text = res.summary_text
-                model_used = res.model_used
-                prompt_tokens = res.prompt_tokens
-                output_tokens = res.output_tokens
-                source = "gemini"
-            except Exception as err:
-                logger.warning(f"Gemini digest call failed, using deterministic fallback: {err}")
+        if active_client is not None:
+            allowed, block_reason = self.guardrails.allow_call()
+            if not allowed:
+                logger.warning(f"LLM digest call blocked by guardrail ({provider_name}): {block_reason}")
+                guardrail_status = "blocked"
+                guardrail_violations = [str(block_reason)]
                 summary_text = self._build_fallback_summary(snapshot)
+            else:
+                sanitized = self.guardrails.prepare_outbound(snapshot)
+                redactions = sanitized.redactions
+                if sanitized.redactions or sanitized.injections_neutralized or sanitized.truncated:
+                    logger.info(
+                        f"Digest outbound guardrails applied: redactions={sanitized.redactions}, "
+                        f"injections_neutralized={sanitized.injections_neutralized}, truncated={sanitized.truncated}"
+                    )
+                try:
+                    res = active_client.summarize(sanitized.snapshot)
+                    res_provider = getattr(res, "provider", provider_name)
+                    model_used = getattr(res, "model_used", model_used)
+                    prompt_tokens = getattr(res, "prompt_tokens", 0)
+                    output_tokens = getattr(res, "output_tokens", 0)
+
+                    validation = self.guardrails.validate_inbound(res.summary_text, sanitized.snapshot)
+                    redactions += validation.redactions
+                    if validation.passed:
+                        self.guardrails.budget.record_success(prompt_tokens, output_tokens)
+                        summary_text = validation.sanitized_text
+                        source = res_provider
+                        guardrail_status = "passed"
+                    else:
+                        self.guardrails.budget.record_success(prompt_tokens, output_tokens)
+                        guardrail_status = "blocked"
+                        guardrail_violations = validation.violations
+                        logger.warning(
+                            f"LLM digest output rejected by guardrails ({res_provider}): "
+                            f"{', '.join(validation.violations)}. Using deterministic fallback."
+                        )
+                        summary_text = self._build_fallback_summary(snapshot)
+                except Exception as err:
+                    self.guardrails.budget.record_failure()
+                    logger.warning(f"LLM digest call failed ({provider_name}), using deterministic fallback: {err}")
+                    guardrail_status = "error_fallback"
+                    guardrail_violations = [str(err)[:200]]
+                    summary_text = self._build_fallback_summary(snapshot)
         else:
             summary_text = self._build_fallback_summary(snapshot)
 
@@ -126,8 +179,12 @@ class DigestService:
             "summary_text": summary_text,
             "model_used": model_used,
             "source": source,
+            "provider": provider_name,
             "prompt_tokens": prompt_tokens,
             "output_tokens": output_tokens,
+            "guardrail_status": guardrail_status,
+            "guardrail_violations": guardrail_violations,
+            "redactions": redactions,
             "cached": False,
             "snapshot": snapshot,
         }

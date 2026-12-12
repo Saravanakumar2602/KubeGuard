@@ -99,14 +99,28 @@ class KubeGuardConfig:
     fleet_policy_governance_enabled: bool = False
     fleet_rollout_auto_promotion: bool = False
     digest_enabled: bool = False
+    llm_provider: str = "auto"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/models"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+    openai_base_url: str = "https://api.openai.com/v1"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-3-5-haiku-latest"
+    anthropic_base_url: str = "https://api.anthropic.com/v1"
     digest_interval_hours: float = 6.0
     digest_max_output_tokens: int = 900
     digest_cache_ttl_seconds: float = 300.0
     digest_skip_unchanged: bool = True
     digest_webhook_url: str = ""
     digest_event_cooldown_seconds: float = 3600.0
+    digest_guardrails_enabled: bool = True
+    digest_max_payload_bytes: int = 32000
+    digest_max_daily_calls: int = 48
+    digest_max_daily_tokens: int = 100000
+    digest_circuit_breaker_threshold: int = 3
+    digest_circuit_breaker_cooldown_seconds: float = 300.0
 
 
     @classmethod
@@ -347,11 +361,65 @@ class KubeGuardConfig:
         except ValueError:
             hist_weight = 15
 
-        # Shift / Ops Digest & Gemini AI settings
+        # Shift / Ops Digest & Multi-Provider Enterprise AI settings
         raw_digest_enabled = os.environ.get("DIGEST_ENABLED", "false").strip().lower()
         digest_enabled = raw_digest_enabled in {"true", "1", "yes"}
+        llm_provider = os.environ.get("LLM_PROVIDER", "auto").strip().lower() or "auto"
+        if llm_provider not in {"auto", "gemini", "openai", "anthropic", "none"}:
+            raise ValueError(
+                f"Invalid LLM_PROVIDER '{llm_provider}'. Must be one of: auto, gemini, openai, anthropic, none."
+            )
+
         gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         gemini_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+        gemini_base_url = (
+            os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/models").strip()
+            or "https://generativelanguage.googleapis.com/v1beta/models"
+        )
+
+        openai_api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+        openai_model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+        openai_base_url = (
+            os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").strip()
+            or "https://api.openai.com/v1"
+        )
+
+        anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        anthropic_model = os.environ.get("ANTHROPIC_MODEL", "claude-3-5-haiku-latest").strip() or "claude-3-5-haiku-latest"
+        anthropic_base_url = (
+            os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1").strip()
+            or "https://api.anthropic.com/v1"
+        )
+
+        raw_digest_guardrails = os.environ.get("DIGEST_GUARDRAILS_ENABLED", "true").strip().lower()
+        digest_guardrails_enabled = raw_digest_guardrails not in {"false", "0", "no"}
+
+        try:
+            digest_max_payload_bytes = max(1024, int(os.environ.get("DIGEST_MAX_PAYLOAD_BYTES", "32000")))
+        except ValueError:
+            digest_max_payload_bytes = 32000
+
+        try:
+            digest_max_daily_calls = max(0, int(os.environ.get("DIGEST_MAX_DAILY_CALLS", "48")))
+        except ValueError:
+            digest_max_daily_calls = 48
+
+        try:
+            digest_max_daily_tokens = max(0, int(os.environ.get("DIGEST_MAX_DAILY_TOKENS", "100000")))
+        except ValueError:
+            digest_max_daily_tokens = 100000
+
+        try:
+            digest_circuit_breaker_threshold = max(1, int(os.environ.get("DIGEST_CIRCUIT_BREAKER_THRESHOLD", "3")))
+        except ValueError:
+            digest_circuit_breaker_threshold = 3
+
+        try:
+            digest_circuit_breaker_cooldown_seconds = max(
+                0.0, float(os.environ.get("DIGEST_CIRCUIT_BREAKER_COOLDOWN_SECONDS", "300"))
+            )
+        except ValueError:
+            digest_circuit_breaker_cooldown_seconds = 300.0
 
         raw_digest_interval = os.environ.get("DIGEST_INTERVAL_HOURS", "6.0")
         try:
@@ -461,14 +529,28 @@ class KubeGuardConfig:
             fleet_policy_governance_enabled=fleet_policy_governance_enabled,
             fleet_rollout_auto_promotion=fleet_rollout_auto_promotion,
             digest_enabled=digest_enabled,
+            llm_provider=llm_provider,
             gemini_api_key=gemini_api_key,
             gemini_model=gemini_model,
+            gemini_base_url=gemini_base_url,
+            openai_api_key=openai_api_key,
+            openai_model=openai_model,
+            openai_base_url=openai_base_url,
+            anthropic_api_key=anthropic_api_key,
+            anthropic_model=anthropic_model,
+            anthropic_base_url=anthropic_base_url,
             digest_interval_hours=digest_interval_hours,
             digest_max_output_tokens=digest_max_output_tokens,
             digest_cache_ttl_seconds=digest_cache_ttl_seconds,
             digest_skip_unchanged=digest_skip_unchanged,
             digest_webhook_url=digest_webhook_url,
             digest_event_cooldown_seconds=digest_event_cooldown_seconds,
+            digest_guardrails_enabled=digest_guardrails_enabled,
+            digest_max_payload_bytes=digest_max_payload_bytes,
+            digest_max_daily_calls=digest_max_daily_calls,
+            digest_max_daily_tokens=digest_max_daily_tokens,
+            digest_circuit_breaker_threshold=digest_circuit_breaker_threshold,
+            digest_circuit_breaker_cooldown_seconds=digest_circuit_breaker_cooldown_seconds,
         )
 
 

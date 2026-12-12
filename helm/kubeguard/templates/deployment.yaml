@@ -274,6 +274,11 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: DIGEST_ENABLED
+        - name: LLM_PROVIDER
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: LLM_PROVIDER
         - name: DIGEST_INTERVAL_HOURS
           valueFrom:
             configMapKeyRef:
@@ -284,6 +289,61 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: GEMINI_MODEL
+        - name: GEMINI_BASE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: GEMINI_BASE_URL
+        - name: OPENAI_MODEL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: OPENAI_MODEL
+        - name: OPENAI_BASE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: OPENAI_BASE_URL
+        - name: ANTHROPIC_MODEL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: ANTHROPIC_MODEL
+        - name: ANTHROPIC_BASE_URL
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: ANTHROPIC_BASE_URL
+        - name: DIGEST_GUARDRAILS_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DIGEST_GUARDRAILS_ENABLED
+        - name: DIGEST_MAX_PAYLOAD_BYTES
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DIGEST_MAX_PAYLOAD_BYTES
+        - name: DIGEST_MAX_DAILY_CALLS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DIGEST_MAX_DAILY_CALLS
+        - name: DIGEST_MAX_DAILY_TOKENS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DIGEST_MAX_DAILY_TOKENS
+        - name: DIGEST_CIRCUIT_BREAKER_THRESHOLD
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DIGEST_CIRCUIT_BREAKER_THRESHOLD
+        - name: DIGEST_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+          valueFrom:
+            configMapKeyRef:
+              name: {{ include "kubeguard.fullname" . }}-config
+              key: DIGEST_CIRCUIT_BREAKER_COOLDOWN_SECONDS
         - name: DIGEST_MAX_OUTPUT_TOKENS
           valueFrom:
             configMapKeyRef:
@@ -304,12 +364,32 @@ spec:
             configMapKeyRef:
               name: {{ include "kubeguard.fullname" . }}-config
               key: DIGEST_WEBHOOK_URL
-        {{- if and .Values.digest .Values.digest.existingSecret }}
+        {{- if and .Values.digest .Values.digest.gemini .Values.digest.gemini.existingSecret }}
+        - name: GEMINI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.digest.gemini.existingSecret }}
+              key: {{ .Values.digest.gemini.secretKey | default "gemini-api-key" }}
+        {{- else if and .Values.digest .Values.digest.existingSecret }}
         - name: GEMINI_API_KEY
           valueFrom:
             secretKeyRef:
               name: {{ .Values.digest.existingSecret }}
               key: {{ .Values.digest.secretKey | default "gemini-api-key" }}
+        {{- end }}
+        {{- if and .Values.digest .Values.digest.openai .Values.digest.openai.existingSecret }}
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.digest.openai.existingSecret }}
+              key: {{ .Values.digest.openai.secretKey | default "openai-api-key" }}
+        {{- end }}
+        {{- if and .Values.digest .Values.digest.anthropic .Values.digest.anthropic.existingSecret }}
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.digest.anthropic.existingSecret }}
+              key: {{ .Values.digest.anthropic.secretKey | default "anthropic-api-key" }}
         {{- end }}
         {{- if and .Values.webhook .Values.webhook.existingSecret }}
         - name: WEBHOOK_SECRET
