@@ -44,8 +44,20 @@ data:
   WEBHOOK_HEADERS: {{ if .Values.webhook }}{{ .Values.webhook.headers | quote }}{{ else }}""{{ end }}
   WEBHOOK_TIMEOUT_SECONDS: {{ if .Values.webhook }}{{ .Values.webhook.timeoutSeconds | quote }}{{ else }}"10"{{ end }}
   DIGEST_ENABLED: {{ if .Values.digest }}{{ .Values.digest.enabled | quote }}{{ else }}"false"{{ end }}
+  LLM_PROVIDER: {{ if and .Values.digest .Values.digest.provider }}{{ .Values.digest.provider | quote }}{{ else }}"auto"{{ end }}
   DIGEST_INTERVAL_HOURS: {{ if .Values.digest }}{{ .Values.digest.intervalHours | quote }}{{ else }}"6"{{ end }}
   GEMINI_MODEL: {{ if .Values.digest }}{{ .Values.digest.model | quote }}{{ else }}"gemini-3.5-flash-lite"{{ end }}
+  GEMINI_BASE_URL: {{ if and .Values.digest .Values.digest.gemini .Values.digest.gemini.baseUrl }}{{ .Values.digest.gemini.baseUrl | quote }}{{ else }}"https://generativelanguage.googleapis.com/v1beta/models"{{ end }}
+  OPENAI_MODEL: {{ if and .Values.digest .Values.digest.openai .Values.digest.openai.model }}{{ .Values.digest.openai.model | quote }}{{ else }}"gpt-4o-mini"{{ end }}
+  OPENAI_BASE_URL: {{ if and .Values.digest .Values.digest.openai .Values.digest.openai.baseUrl }}{{ .Values.digest.openai.baseUrl | quote }}{{ else }}"https://api.openai.com/v1"{{ end }}
+  ANTHROPIC_MODEL: {{ if and .Values.digest .Values.digest.anthropic .Values.digest.anthropic.model }}{{ .Values.digest.anthropic.model | quote }}{{ else }}"claude-3-5-haiku-latest"{{ end }}
+  ANTHROPIC_BASE_URL: {{ if and .Values.digest .Values.digest.anthropic .Values.digest.anthropic.baseUrl }}{{ .Values.digest.anthropic.baseUrl | quote }}{{ else }}"https://api.anthropic.com/v1"{{ end }}
+  DIGEST_GUARDRAILS_ENABLED: {{ if and .Values.digest .Values.digest.guardrails }}{{ .Values.digest.guardrails.enabled | quote }}{{ else }}"true"{{ end }}
+  DIGEST_MAX_PAYLOAD_BYTES: {{ if and .Values.digest .Values.digest.guardrails .Values.digest.guardrails.maxPayloadBytes }}{{ .Values.digest.guardrails.maxPayloadBytes | quote }}{{ else }}"32000"{{ end }}
+  DIGEST_MAX_DAILY_CALLS: {{ if and .Values.digest .Values.digest.guardrails }}{{ .Values.digest.guardrails.maxDailyCalls | quote }}{{ else }}"48"{{ end }}
+  DIGEST_MAX_DAILY_TOKENS: {{ if and .Values.digest .Values.digest.guardrails }}{{ .Values.digest.guardrails.maxDailyTokens | quote }}{{ else }}"100000"{{ end }}
+  DIGEST_CIRCUIT_BREAKER_THRESHOLD: {{ if and .Values.digest .Values.digest.guardrails }}{{ .Values.digest.guardrails.circuitBreakerThreshold | quote }}{{ else }}"3"{{ end }}
+  DIGEST_CIRCUIT_BREAKER_COOLDOWN_SECONDS: {{ if and .Values.digest .Values.digest.guardrails }}{{ .Values.digest.guardrails.circuitBreakerCooldownSeconds | quote }}{{ else }}"300"{{ end }}
   DIGEST_MAX_OUTPUT_TOKENS: {{ if .Values.digest }}{{ .Values.digest.maxOutputTokens | quote }}{{ else }}"450"{{ end }}
   DIGEST_CACHE_TTL_SECONDS: {{ if .Values.digest }}{{ .Values.digest.cacheTtlSeconds | quote }}{{ else }}"300"{{ end }}
   DIGEST_SKIP_UNCHANGED: {{ if .Values.digest }}{{ .Values.digest.skipUnchanged | quote }}{{ else }}"true"{{ end }}

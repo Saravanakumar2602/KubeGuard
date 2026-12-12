@@ -91,9 +91,20 @@ def test_digest_ai_optimization_cache_and_fingerprint_dedup(tmp_path):
     orch = _DummyOrchestrator(db_path=db_path, gemini_api_key="test-key")
 
     mock_gemini = MagicMock(spec=GeminiClient)
+    mock_gemini.provider_name = "gemini"
     mock_gemini.summarize.return_value = GeminiResult(
-        summary_text="Cluster healthy. 1 LOW risk pod.",
+        summary_text=(
+            "### Cluster Status\n"
+            "Cluster healthy. 1 LOW risk pod.\n\n"
+            "### Predictions & Trends\n"
+            "No anomalies detected.\n\n"
+            "### Incidents\n"
+            "No active incidents.\n\n"
+            "### Recommended Actions\n"
+            "Continue monitoring."
+        ),
         model_used="gemini-3.5-flash-lite",
+        provider="gemini",
         prompt_tokens=150,
         output_tokens=30,
     )
@@ -134,7 +145,7 @@ def test_gemini_client_parses_response():
     }
     mock_resp.raise_for_status.return_value = None
 
-    with patch("digest.gemini_client.requests.post", return_value=mock_resp) as mock_post:
+    with patch("digest.providers.requests.post", return_value=mock_resp) as mock_post:
         client = GeminiClient(api_key="secret-key", model="gemini-3.5-flash-lite")
         res = client.summarize({"window_hours": 6, "pods": {"total": 1}})
 
