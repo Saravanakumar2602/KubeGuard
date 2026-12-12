@@ -172,7 +172,7 @@ class TestOCIInstallation:
 
         assert result.exit_code == 0
         assert install_called["chart_path"] == "oci://ghcr.io/saravanakumar2602/charts/kubeguard"
-        assert install_called["version"] == "0.1.7"
+        assert install_called["version"] == "0.3.0"
         assert "Target Context:" in result.output
         assert "prod-cluster" in result.output
 
