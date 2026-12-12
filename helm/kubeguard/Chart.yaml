@@ -2,8 +2,8 @@ apiVersion: v2
 name: kubeguard
 description: A Helm chart to deploy KubeGuard AI observatory prediction pipeline and alerting rules.
 type: application
-version: 0.1.7
-appVersion: "v1.1.0-phase35"
+version: 0.3.0
+appVersion: "0.3.0"
 maintainers:
   - name: Saravanakumar G
 
